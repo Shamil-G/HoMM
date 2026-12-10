@@ -5,10 +5,13 @@
 //! Скриншот для проверки: cargo run --release -- --screenshot out.png [ходов] [--hover колонка ряд]
 
 mod fx;
+mod gfx3d;
 mod layout;
 mod mapview;
+mod models3d;
 mod player;
 mod scenery;
+mod view3d;
 
 use homm::battle::damage::{expected_damage, expected_shot_damage};
 use homm::battle::hex::{Hex, HEIGHT, WIDTH};
@@ -193,6 +196,8 @@ struct App {
     hover_override: Option<Hex>,
     /// Бой героя с карты приключений: рекорды и уровни сложности не действуют.
     encounter: bool,
+    /// Трёхмерный вид поля (V переключает на плоский).
+    view3d: bool,
 }
 
 /// Середина отряда: у крупного — между головой и хвостом.
@@ -271,6 +276,7 @@ impl App {
             timer: 0.0,
             hover_override: None,
             encounter: false,
+            view3d: true,
         }
     }
 
@@ -297,6 +303,9 @@ impl App {
         if self.hover_override.is_some() {
             return self.hover_override;
         }
+        if self.view3d {
+            return view3d::hex_under_mouse();
+        }
         let m = mouse_logical();
         layout::pixel_to_hex(m.x - ORIGIN.x, m.y - ORIGIN.y, HEX_SIZE)
     }
@@ -305,6 +314,14 @@ impl App {
     fn preview(&self) -> Option<Action> {
         let actor = self.player_turn()?;
         let hovered = self.hovered()?;
+        if self.view3d {
+            // в трёхмерном виде гекс для подхода выбирается по точке земли под мышью (единицы гекса)
+            let ground = match self.hover_override {
+                Some(h) => vec2(h.xy().0, h.xy().1),
+                None => view3d::mouse_ground().unwrap_or(Vec2::ZERO),
+            };
+            return player::click_action(&self.battle, actor, hovered, |h| (vec2(h.xy().0, h.xy().1) - ground).length());
+        }
         let mouse = match self.hover_override {
             Some(h) => center(h),
             None => mouse_logical(),
@@ -1288,11 +1305,11 @@ fn draw_hud(app: &App, diff: &Difficulty, records: &Records) {
         text_centered("The battle waits for your choice", x + w / 2.0, y + h - 14.0, 17, GRAY);
     }
     let hints = if app.placing {
-        "Click a unit, then a blue hex (swap with a unit there)   Enter / Space: start   L: level   R: new battle   F: fullscreen   Esc: quit"
+        "Click a unit, then a blue hex (swap with a unit there)   Enter / Space: start   L: level   R: new battle   V: 2D/3D   F: fullscreen   Esc: quit"
     } else if app.human {
-        "Click: move / attack   Right click: unit info   Space: pass   L: level   H: watch AI   R: new battle   F: fullscreen   Esc: quit"
+        "Click: move / attack   Right click: unit info   Space: pass   L: level   H: watch AI   R: new battle   V: 2D/3D   F: fullscreen   Esc: quit"
     } else {
-        "Space: play/pause   Right/N: step   Up/Down: speed   H: play yourself   R: new battle   F: fullscreen   Esc: quit"
+        "Space: play/pause   Right/N: step   Up/Down: speed   H: play yourself   R: new battle   V: 2D/3D   F: fullscreen   Esc: quit"
     };
     let hints = if app.encounter { hints.replace("L: level   ", "").replace("R: new battle   ", "") } else { hints.to_owned() };
     text_at(&hints, 20.0, L_H - 14.0, 20.0, Color::new(0.5, 0.55, 0.62, 1.0));
@@ -1456,6 +1473,9 @@ async fn main() {
             fullscreen = !fullscreen;
             set_fullscreen(fullscreen);
         }
+        if is_key_pressed(KeyCode::V) {
+            app.view3d = !app.view3d;
+        }
         if is_key_pressed(KeyCode::L) && !app.moved && !app.encounter {
             diff.next_level();
         }
@@ -1482,15 +1502,22 @@ async fn main() {
         app.update(dt);
 
         SCALE_BITS.store(fit_scale().to_bits(), Ordering::Relaxed);
+        clear_background(Color::new(0.05, 0.06, 0.08, 1.0)); // очищает и буфер глубины для 3D
         set_default_camera();
         draw_background();
-        set_camera(&world_camera());
-        draw_frame();
-        draw_board(&app);
-        draw_stacks(&app);
-        draw_effects(&app);
-        draw_preview(&app);
-        draw_floats(&app);
+        if app.view3d {
+            view3d::draw_scene(&app);
+            set_camera(&world_camera());
+            view3d::draw_overlay(&app);
+        } else {
+            set_camera(&world_camera());
+            draw_frame();
+            draw_board(&app);
+            draw_stacks(&app);
+            draw_effects(&app);
+            draw_preview(&app);
+            draw_floats(&app);
+        }
         draw_hud(&app, &diff, &records);
         if fight_for.is_some() && app.battle.outcome() != Outcome::Ongoing {
             text_centered("Enter: return to the map", L_W / 2.0, L_H - 12.0, 24, YELLOW);
