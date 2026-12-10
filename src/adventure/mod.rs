@@ -6,7 +6,9 @@ use std::cmp::Reverse;
 use std::collections::BinaryHeap;
 
 mod hero;
-pub use hero::{Hero, Step, DAILY_MOVEMENT};
+pub use hero::{Hero, Step, DAILY_MOVEMENT, START_ARMY};
+
+use crate::battle::unit::{UnitType, ALL_UNITS};
 
 pub type Pos = (usize, usize);
 
@@ -46,6 +48,11 @@ pub struct Map {
 /// Минимальная доля проходимых клеток в главной области, иначе карта генерируется заново.
 const MIN_OPEN_PERCENT: usize = 35;
 const MAX_TIER: u8 = 5;
+
+/// Из кого состоит нейтральный отряд ступени `tier` (1…5): существо того же уровня.
+pub fn foe_unit(tier: u8) -> UnitType {
+    ALL_UNITS[usize::from(tier.clamp(1, MAX_TIER)) - 1]
+}
 
 impl Terrain {
     /// Цена входа в клетку в очках движения, `None` — не пройти.
@@ -362,6 +369,12 @@ mod tests {
         assert!(near.iter().all(|&p| m.path_cost(m.start, p).unwrap() <= 6));
         assert!(!near.contains(&m.start));
         assert!(m.reachable(m.start, 0).is_empty());
+    }
+
+    #[test]
+    fn foe_unit_follows_the_tier() {
+        let names: Vec<&str> = (1..=MAX_TIER).map(|t| foe_unit(t).name).collect();
+        assert_eq!(names, ["Spearman", "Archer", "Gryphon", "Knight", "Zealot"]);
     }
 
     #[test]

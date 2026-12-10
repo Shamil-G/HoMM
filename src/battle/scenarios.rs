@@ -47,7 +47,13 @@ const START_ROWS: [i32; 8] = [2, 3, 4, 5, 6, 7, 8, 9];
 const AMBUSH_COUNT: u32 = 10;
 
 fn army(side: Side, col: i32) -> Vec<Stack> {
-    ARMY.iter()
+    line(&ARMY, side, col)
+}
+
+/// Отряды стороны в колонке `col`, по одному на ряд стартовой линии (не больше восьми).
+fn line(units: &[(UnitType, u32)], side: Side, col: i32) -> Vec<Stack> {
+    units
+        .iter()
         .zip(START_ROWS)
         .map(|(&(kind, count), row)| {
             let stack = Stack::new(kind, count, side, Hex::new(col, row));
@@ -76,11 +82,11 @@ fn flood(start: Hex, obstacles: &[Hex]) -> Vec<Hex> {
     found
 }
 
-/// Одна попытка случайной расстановки: препятствия в колонках 1..=13 (крайние колонки 0 и 14 свободны),
-/// все стартовые гексы связаны проходом, каждая засада стоит у препятствия. `None` — не вышло.
-fn try_layout(rng: &mut Rng) -> Option<(Vec<Stack>, Vec<Hex>)> {
-    let mut stacks = army(Side::Attacker, 0);
-    stacks.extend(army(Side::Defender, 14));
+/// Одна попытка случайной расстановки вокруг готовых отрядов `base`: препятствия в колонках 1..=13
+/// (крайние колонки 0 и 14 свободны), все отряды связаны проходом, при `ambush` у каждой стороны
+/// добавляется засада у препятствия. `None` — не вышло.
+fn try_layout(rng: &mut Rng, base: &[Stack], ambush: bool) -> Option<(Vec<Stack>, Vec<Hex>)> {
+    let mut stacks = base.to_vec();
     let mut obstacles: Vec<Hex> = Vec::new();
     let wanted = rng.range(7, 11) as usize;
     while obstacles.len() < wanted {
@@ -93,7 +99,9 @@ fn try_layout(rng: &mut Rng) -> Option<(Vec<Stack>, Vec<Hex>)> {
     if stacks.iter().any(|s| !reach.contains(&s.pos)) {
         return None;
     }
-    for (side, cols) in [(Side::Attacker, 3..=6), (Side::Defender, 8..=11)] {
+    let ambush_sides: &[(Side, std::ops::RangeInclusive<i32>)] =
+        if ambush { &[(Side::Attacker, 3..=6), (Side::Defender, 8..=11)] } else { &[] };
+    for (side, cols) in ambush_sides.iter().cloned() {
         let taken: Vec<Hex> = stacks.iter().map(|s| s.pos).collect();
         let cover: Vec<Hex> = cols
             .flat_map(|col| (0..super::hex::HEIGHT).map(move |row| Hex::new(col, row)))
@@ -113,16 +121,38 @@ fn try_layout(rng: &mut Rng) -> Option<(Vec<Stack>, Vec<Hex>)> {
 /// Бой из игрового окна: у каждой стороны все семь видов и засада. Препятствия и места засад
 /// случайные (зависят от `seed`), крайние колонки свободны. Возвращает отряды и препятствия.
 pub fn skirmish_plan(seed: u64) -> (Vec<Stack>, Vec<Hex>) {
+    let mut base = army(Side::Attacker, 0);
+    base.extend(army(Side::Defender, 14));
+    layout(seed, base, true)
+}
+
+/// Случайные препятствия (и засады) вокруг `base`; если не вышло за 1000 попыток — открытое поле.
+fn layout(seed: u64, base: Vec<Stack>, ambush: bool) -> (Vec<Stack>, Vec<Hex>) {
     for attempt in 0..1000u64 {
         let mut rng = Rng::new(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ attempt.wrapping_mul(0xD1B5_4A32_D192_ED03) ^ 0x5EED);
-        if let Some(plan) = try_layout(&mut rng) {
+        if let Some(plan) = try_layout(&mut rng, &base, ambush) {
             return plan;
         }
     }
-    // запасной вариант: открытое поле без засад
-    let mut stacks = army(Side::Attacker, 0);
-    stacks.extend(army(Side::Defender, 14));
-    (stacks, Vec::new())
+    (base, Vec::new())
+}
+
+/// Бой героя с нейтральным отрядом: армия героя (до восьми видов) слева, `count` существ вида `foe`
+/// посередине правой колонки. Засад нет: армия героя постоянна и лишних отрядов получать не должна.
+pub fn encounter_plan(seed: u64, army: &[(UnitType, u32)], foe: UnitType, count: u32) -> (Vec<Stack>, Vec<Hex>) {
+    let mut base = line(army, Side::Attacker, 0);
+    base.push(Stack::new(foe, count, Side::Defender, Hex::new(14, 5)));
+    layout(seed, base, false)
+}
+
+/// Что осталось от армии игрока после боя: по порядку, без погибших отрядов.
+pub fn attacker_survivors(battle: &Battle) -> Vec<(UnitType, u32)> {
+    battle
+        .stacks
+        .iter()
+        .filter(|s| s.side == Side::Attacker && s.count() > 0)
+        .map(|s| (s.kind, s.count()))
+        .collect()
 }
 
 pub fn skirmish(seed: u64) -> Battle {
@@ -200,6 +230,32 @@ mod tests {
             let battle = Battle::with_obstacles(stacks, &obstacles, seed);
             assert_eq!(battle.stacks.iter().filter(|s| s.hidden).count(), 2, "seed {seed}: засада без укрытия");
         }
+    }
+
+    #[test]
+    fn encounter_has_hero_army_and_one_foe_and_no_ambush() {
+        let army = [(SPEARMAN, 30), (ARCHER, 12), (SCOUT, 2)];
+        for seed in 0..40 {
+            let (stacks, obstacles) = encounter_plan(seed, &army, KNIGHT, 7);
+            let mine: Vec<(&str, u32)> = stacks.iter().filter(|s| s.side == Side::Attacker).map(|s| (s.kind.name, s.count())).collect();
+            assert_eq!(mine, [("Spearman", 30), ("Archer", 12), ("Scout", 2)], "seed {seed}");
+            let foes: Vec<&Stack> = stacks.iter().filter(|s| s.side == Side::Defender).collect();
+            assert_eq!((foes.len(), foes[0].kind.name, foes[0].count()), (1, "Knight", 7), "seed {seed}");
+            assert!(stacks.iter().all(|s| !s.hidden && !obstacles.contains(&s.pos)), "seed {seed}");
+            let reach = flood(stacks[0].pos, &obstacles);
+            assert!(stacks.iter().all(|s| reach.contains(&s.pos)), "seed {seed}: отряд отрезан");
+        }
+        assert_eq!(encounter_plan(4, &army, KNIGHT, 7).1, encounter_plan(4, &army, KNIGHT, 7).1);
+    }
+
+    #[test]
+    fn survivors_drop_dead_stacks_and_keep_order() {
+        let (stacks, obstacles) = encounter_plan(1, &[(SPEARMAN, 30), (ARCHER, 12), (SCOUT, 2)], KNIGHT, 7);
+        let mut battle = Battle::with_obstacles(stacks, &obstacles, 1);
+        assert_eq!(attacker_survivors(&battle), [(SPEARMAN, 30), (ARCHER, 12), (SCOUT, 2)]);
+        battle.stacks[1].hp_pool = 0;
+        battle.stacks[0].hp_pool = 5 * SPEARMAN.hp;
+        assert_eq!(attacker_survivors(&battle), [(SPEARMAN, 5), (SCOUT, 2)]);
     }
 
     #[test]

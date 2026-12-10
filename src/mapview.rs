@@ -1,13 +1,14 @@
 //! Окно карты приключений: вид сверху в 2D. Логика карты и героя живёт в `homm::adventure`.
 
 use crate::{mouse_logical, text_at, text_centered, L_H, L_W};
-use homm::adventure::{Hero, Map, Object, Pos, Resource, Step, Terrain, DAILY_MOVEMENT};
+use homm::adventure::{foe_unit, Hero, Map, Object, Pos, Resource, Step, Terrain, DAILY_MOVEMENT};
+use homm::battle::unit::UnitType;
 use macroquad::prelude::*;
 use std::collections::VecDeque;
 
 const TILE: f32 = 32.0;
 /// Высота верхней панели в логических пикселях.
-const BAR: f32 = 64.0;
+const BAR: f32 = 88.0;
 /// Секунд на один шаг героя.
 const STEP_TIME: f32 = 0.12;
 
@@ -24,8 +25,8 @@ pub struct MapView {
 
 pub enum Event {
     Nothing,
-    /// Герой напал на отряд на клетке `target`: нужен бой с зерном `seed`.
-    Fight { target: Pos, seed: u64 },
+    /// Герой напал на отряд на клетке `target`: нужен бой его армии `army` с `count` существами вида `foe`.
+    Fight { target: Pos, seed: u64, army: Vec<(UnitType, u32)>, foe: UnitType, count: u32 },
 }
 
 fn hash(x: usize, y: usize) -> u32 {
@@ -120,15 +121,23 @@ impl MapView {
             Step::Fight { target } => {
                 self.walk.clear();
                 let id = (target.1 * self.map.width + target.0) as u64;
-                return Event::Fight { target, seed: self.seed.wrapping_mul(1_000_003).wrapping_add(id) };
+                let Some(Object::Monster { tier, count }) = self.map.object(target) else { return Event::Nothing };
+                return Event::Fight {
+                    target,
+                    seed: self.seed.wrapping_mul(1_000_003).wrapping_add(id),
+                    army: self.hero.army.clone(),
+                    foe: foe_unit(tier),
+                    count,
+                };
             }
             Step::Blocked => self.walk.clear(),
         }
         Event::Nothing
     }
 
-    /// Бой за клетку `target` закончен.
-    pub fn finish_fight(&mut self, target: Pos, won: bool) {
+    /// Бой за клетку `target` закончен, у героя остались `survivors`.
+    pub fn finish_fight(&mut self, target: Pos, won: bool, survivors: Vec<(UnitType, u32)>) {
+        self.hero.report_battle(survivors);
         if won {
             self.hero.won(&mut self.map, target);
             self.message = "Victory! The path is open".to_owned();
@@ -219,11 +228,13 @@ impl MapView {
         text_at(&stats, 20.0, 26.0, 24.0, WHITE);
         text_at(&format!("Seed {}", self.seed), L_W - 150.0, 26.0, 22.0, GRAY);
         let info = match self.hovered().and_then(|p| self.map.object(p)) {
-            Some(Object::Monster { tier, count }) => format!("Neutral army: level {tier}, {count} units"),
+            Some(Object::Monster { tier, count }) => format!("Neutral army: {} x{count}", foe_unit(tier).name),
             Some(Object::Resource { kind, amount }) => format!("{amount} {}", resource_name(kind)),
             None => self.message.clone(),
         };
         text_at(&info, 20.0, 52.0, 20.0, Color::new(0.9, 0.85, 0.6, 1.0));
+        let army: Vec<String> = h.army.iter().map(|(kind, n)| format!("{} {n}", kind.name)).collect();
+        text_at(&format!("Army: {}", army.join(", ")), 20.0, 76.0, 20.0, Color::new(0.6, 0.75, 0.95, 1.0));
     }
 }
 

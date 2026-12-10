@@ -17,7 +17,7 @@ use homm::battle::records::Records;
 use homm::battle::scenarios;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::mpsc::{self, Receiver};
-use homm::battle::unit::{Side, Stack};
+use homm::battle::unit::{Side, Stack, UnitType};
 use homm::battle::{ai, Action, Battle, Notice, Outcome};
 use macroquad::prelude::*;
 use scenery::{DecalKind, ObstacleKind};
@@ -62,6 +62,11 @@ impl Difficulty {
             let _ = tx.send(difficulty::optimum_parallel(&scenarios::skirmish, Side::Attacker, 0..OPTIMUM_SEEDS, 1));
         });
         Difficulty { level: DEFAULT_LEVEL, optimum: None, rx: Some(rx) }
+    }
+
+    /// Без расчёта: на карте приключений оптимум скирмиша не нужен, процессор не занимаем.
+    fn idle() -> Self {
+        Difficulty { level: DEFAULT_LEVEL, optimum: None, rx: None }
     }
 
     /// Без фонового потока: оптимум считается сразу (для скриншотов).
@@ -186,6 +191,8 @@ struct App {
     timer: f32,
     /// Для скриншотов: считать, что мышь над этим гексом.
     hover_override: Option<Hex>,
+    /// Бой героя с карты приключений: рекорды и уровни сложности не действуют.
+    encounter: bool,
 }
 
 fn center(h: Hex) -> Vec2 {
@@ -220,6 +227,17 @@ fn start_message(human: bool) -> &'static str {
 impl App {
     fn new(seed: u64) -> Self {
         let (plan, obstacles) = scenarios::skirmish_plan(seed);
+        Self::with_plan(seed, plan, obstacles)
+    }
+
+    /// Бой армии героя с нейтральным отрядом.
+    fn encounter(seed: u64, army: &[(UnitType, u32)], foe: UnitType, count: u32) -> Self {
+        let (plan, obstacles) = scenarios::encounter_plan(seed, army, foe, count);
+        let message = "Place your army: click a unit, then a blue hex. Enter: start the battle".to_owned();
+        App { encounter: true, message, ..Self::with_plan(seed, plan, obstacles) }
+    }
+
+    fn with_plan(seed: u64, plan: Vec<Stack>, obstacles: Vec<Hex>) -> Self {
         let battle = Battle::with_obstacles(plan.clone(), &obstacles, seed);
         let shown = battle.stacks.iter().map(|s| center(s.pos)).collect();
         let n = battle.stacks.len();
@@ -246,6 +264,7 @@ impl App {
             speed: 1.0,
             timer: 0.0,
             hover_override: None,
+            encounter: false,
         }
     }
 
@@ -1120,7 +1139,7 @@ fn draw_hud(app: &App, diff: &Difficulty, records: &Records) {
         app.battle.loss_value(Side::Defender)
     );
     text_at(&losses, 20.0, 76.0, 20.0, Color::new(0.6, 0.65, 0.75, 1.0));
-    if app.human {
+    if app.human && !app.encounter {
         let level = diff.level();
         let limit = match diff.limit(&app.battle) {
             Some(l) if level.factor.is_finite() => format!("limit {l:.0}"),
@@ -1183,7 +1202,12 @@ fn draw_hud(app: &App, diff: &Difficulty, records: &Records) {
         }
         row += 1; // зазор между сторонами
     }
-    if app.human {
+    if app.encounter {
+        let loss = app.battle.loss_value(Side::Attacker);
+        text_at("Encounter", px + 16.0, 516.0, 24.0, Color::new(0.9, 0.85, 0.6, 1.0));
+        text_at(&format!("Your losses: {loss}"), px + 16.0, 546.0, 21.0, WHITE);
+        text_at("Survivors stay in the hero's army", px + 16.0, 572.0, 18.0, GRAY);
+    } else if app.human {
         let finished = app.battle.outcome() != Outcome::Ongoing;
         let loss = f64::from(app.battle.loss_value(Side::Attacker));
         let achieved = if finished { diff.achieved(&app.battle) } else { None };
@@ -1264,7 +1288,8 @@ fn draw_hud(app: &App, diff: &Difficulty, records: &Records) {
     } else {
         "Space: play/pause   Right/N: step   Up/Down: speed   H: play yourself   R: new battle   F: fullscreen   Esc: quit"
     };
-    text_at(hints, 20.0, L_H - 14.0, 20.0, Color::new(0.5, 0.55, 0.62, 1.0));
+    let hints = if app.encounter { hints.replace("L: level   ", "").replace("R: new battle   ", "") } else { hints.to_owned() };
+    text_at(&hints, 20.0, L_H - 14.0, 20.0, Color::new(0.5, 0.55, 0.62, 1.0));
 }
 
 fn window_conf() -> Conf {
@@ -1298,7 +1323,15 @@ async fn main() {
 
     let path = records_path();
     let mut records = if screenshot.is_some() { Records::default() } else { Records::load(&path) };
-    let mut diff = if screenshot.is_some() { Difficulty::computed_now(4) } else { Difficulty::start() };
+    // Без параметров игра открывается на карте приключений; --battle — сразу бой, --map для скриншота карты.
+    let on_map = args.iter().any(|a| a == "--map") || (screenshot.is_none() && !args.iter().any(|a| a == "--battle"));
+    let mut diff = if on_map {
+        Difficulty::idle()
+    } else if screenshot.is_some() {
+        Difficulty::computed_now(4)
+    } else {
+        Difficulty::start()
+    };
     let mut app = App::new(1);
     if let Some((_, steps)) = &screenshot {
         // скриншот без ходов показывает расстановку, иначе бой
@@ -1309,10 +1342,7 @@ async fn main() {
     }
     app.hover_override = hover;
 
-    // Без параметров игра открывается на карте приключений; --battle — сразу бой, --map для скриншота карты.
-    let mut adventure = (args.iter().any(|a| a == "--map")
-        || (screenshot.is_none() && !args.iter().any(|a| a == "--battle")))
-    .then(|| mapview::MapView::new(1));
+    let mut adventure = on_map.then(|| mapview::MapView::new(1));
     // Клетка карты, за которую сейчас идёт бой.
     let mut fight_for: Option<(usize, usize)> = None;
 
@@ -1330,8 +1360,8 @@ async fn main() {
                     set_fullscreen(fullscreen);
                 }
                 let dt = if screenshot.is_some() { 1.0 / 60.0 } else { get_frame_time() };
-                if let mapview::Event::Fight { target, seed } = view.update(dt) {
-                    app = App::new(seed);
+                if let mapview::Event::Fight { target, seed, army, foe, count } = view.update(dt) {
+                    app = App::encounter(seed, &army, foe, count);
                     fight_for = Some(target);
                     continue;
                 }
@@ -1355,7 +1385,8 @@ async fn main() {
         if let Some(target) = fight_for {
             if app.battle.outcome() != Outcome::Ongoing && is_key_pressed(KeyCode::Enter) {
                 if let Some(view) = adventure.as_mut() {
-                    view.finish_fight(target, app.battle.outcome() == Outcome::Winner(Side::Attacker));
+                    let won = app.battle.outcome() == Outcome::Winner(Side::Attacker);
+                    view.finish_fight(target, won, scenarios::attacker_survivors(&app.battle));
                 }
                 fight_for = None;
                 continue;
@@ -1404,7 +1435,7 @@ async fn main() {
             }
         }
         diff.poll();
-        if app.human && app.moved && !app.recorded && app.battle.outcome() != Outcome::Ongoing {
+        if app.human && !app.encounter && app.moved && !app.recorded && app.battle.outcome() != Outcome::Ongoing {
             if let Some(level) = diff.achieved(&app.battle) {
                 app.recorded = true;
                 if records.update(SCENARIO, level) {
@@ -1419,7 +1450,7 @@ async fn main() {
             fullscreen = !fullscreen;
             set_fullscreen(fullscreen);
         }
-        if is_key_pressed(KeyCode::L) && !app.moved {
+        if is_key_pressed(KeyCode::L) && !app.moved && !app.encounter {
             diff.next_level();
         }
         if is_key_pressed(KeyCode::Up) {
@@ -1428,7 +1459,7 @@ async fn main() {
         if is_key_pressed(KeyCode::Down) {
             app.speed = (app.speed / 2.0).max(0.25);
         }
-        if is_key_pressed(KeyCode::R) {
+        if is_key_pressed(KeyCode::R) && !app.encounter {
             let (speed, human) = (app.speed, app.human);
             app = App::new(app.seed + 1);
             app.speed = speed;

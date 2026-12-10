@@ -1,12 +1,18 @@
 //! Герой на карте приключений: очки движения, сбор ресурсов, вход в бой.
 
 use super::{Map, Object, Pos, Resource};
+use crate::battle::unit::{UnitType, ARCHER, GRYPHON, SCOUT, SPEARMAN};
 
 /// Очков движения в начале дня.
 pub const DAILY_MOVEMENT: u32 = 24;
 
+/// Армия героя в начале игры (до городов и найма): не больше восьми видов, по числу рядов боевой линии.
+pub const START_ARMY: [(UnitType, u32); 4] = [(SPEARMAN, 30), (ARCHER, 12), (GRYPHON, 4), (SCOUT, 2)];
+
 #[derive(Clone, Debug)]
 pub struct Hero {
+    /// Отряды героя: вид и число существ. Потери в бою остаются.
+    pub army: Vec<(UnitType, u32)>,
     pub pos: Pos,
     pub movement: u32,
     pub day: u32,
@@ -29,7 +35,7 @@ pub enum Step {
 
 impl Hero {
     pub fn new(start: Pos) -> Hero {
-        Hero { pos: start, movement: DAILY_MOVEMENT, day: 1, gold: 0, wood: 0, ore: 0 }
+        Hero { army: START_ARMY.to_vec(), pos: start, movement: DAILY_MOVEMENT, day: 1, gold: 0, wood: 0, ore: 0 }
     }
 
     /// Начало нового дня: очки движения восстанавливаются.
@@ -85,6 +91,11 @@ impl Hero {
         }
     }
 
+    /// Итог боя для армии: остались только выжившие (раненые лечатся сразу).
+    pub fn report_battle(&mut self, survivors: Vec<(UnitType, u32)>) {
+        self.army = survivors.into_iter().filter(|&(_, n)| n > 0).collect();
+    }
+
     /// Победа над отрядом на клетке `target`: отряд убран, герой встал на его место.
     pub fn won(&mut self, map: &mut Map, target: Pos) {
         map.take_object(target);
@@ -92,9 +103,13 @@ impl Hero {
     }
 
     /// Поражение: герой отступает на старт без очков движения, отряд остаётся.
+    /// Если армия погибла целиком, герой получает стартовую (пока нет городов и найма).
     pub fn lost(&mut self, map: &Map) {
         self.pos = map.start;
         self.movement = 0;
+        if self.army.is_empty() {
+            self.army = START_ARMY.to_vec();
+        }
     }
 }
 
@@ -238,6 +253,20 @@ mod tests {
         assert_eq!(hero.movement, 0);
         assert!(m.object(target).is_some());
         let _ = &mut m;
+    }
+
+    #[test]
+    fn battle_losses_stay_and_a_wiped_out_army_is_replaced_on_defeat() {
+        let m = map();
+        let mut hero = Hero::new(m.start);
+        assert_eq!(hero.army, START_ARMY);
+        hero.report_battle(vec![(SPEARMAN, 11), (ARCHER, 0), (SCOUT, 1)]);
+        assert_eq!(hero.army, [(SPEARMAN, 11), (SCOUT, 1)]);
+        hero.lost(&m);
+        assert_eq!(hero.army, [(SPEARMAN, 11), (SCOUT, 1)], "остатки армии сохраняются");
+        hero.report_battle(Vec::new());
+        hero.lost(&m);
+        assert_eq!(hero.army, START_ARMY);
     }
 
     #[test]
