@@ -1,0 +1,10 @@
+# Нормализация переводов строк: в репозитории — LF (для Linux-сервера),
+# .bat остаётся CRLF (Windows), бинарные файлы не трогаем.
+* text=auto eol=lf
+*.bat text eol=crlf
+*.png binary
+*.jpg binary
+*.ico binary
+*.zip binary
+*.docx binary
+*.xlsx binary
