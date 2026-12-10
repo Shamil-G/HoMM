@@ -1,6 +1,6 @@
 //! Окно карты приключений: вид сверху в 2D. Логика карты и героя живёт в `homm::adventure`.
 
-use crate::{mouse_logical, text_at, text_centered, L_H, L_W};
+use crate::{fit_scale, mouse_logical, text_at, text_centered, L_H, L_W};
 use homm::adventure::{foe_unit, Hero, Map, Object, Pos, Resource, Step, Terrain, DAILY_MOVEMENT};
 use homm::battle::unit::UnitType;
 use macroquad::prelude::*;
@@ -27,6 +27,13 @@ pub enum Event {
     Nothing,
     /// Герой напал на отряд на клетке `target`: нужен бой его армии `army` с `count` существами вида `foe`.
     Fight { target: Pos, seed: u64, army: Vec<(UnitType, u32)>, foe: UnitType, count: u32 },
+}
+
+/// Всё окно в логических координатах сцены (при другом соотношении сторон оно шире или выше сцены).
+fn view_rect() -> Rect {
+    let k = fit_scale();
+    let (w, h) = (screen_width() / k, screen_height() / k);
+    Rect::new(L_W / 2.0 - w / 2.0, L_H / 2.0 - h / 2.0, w, h)
 }
 
 fn hash(x: usize, y: usize) -> u32 {
@@ -56,23 +63,31 @@ impl MapView {
     /// Левый верхний угол видимой области в пикселях карты: следит за героем, не выходит за край.
     fn origin(&self) -> Vec2 {
         let (mw, mh) = (self.map.width as f32 * TILE, self.map.height as f32 * TILE);
-        let (vw, vh) = (L_W, L_H - BAR);
+        let view = view_rect();
+        let (vw, vh) = (view.w, view.h - BAR);
         vec2(
             (self.shown.x + TILE / 2.0 - vw / 2.0).clamp(0.0, (mw - vw).max(0.0)),
             (self.shown.y + TILE / 2.0 - vh / 2.0).clamp(0.0, (mh - vh).max(0.0)),
         )
     }
 
+    /// Левый верхний угол области карты (под панелью) в логических координатах.
+    fn field_corner() -> Vec2 {
+        let view = view_rect();
+        vec2(view.x, view.y + BAR)
+    }
+
     fn screen(&self, p: Pos) -> Vec2 {
-        Self::tile_px(p) - self.origin() + vec2(0.0, BAR)
+        Self::tile_px(p) - self.origin() + Self::field_corner()
     }
 
     fn hovered(&self) -> Option<Pos> {
         let m = mouse_logical();
-        if m.y < BAR {
+        let corner = Self::field_corner();
+        if m.y < corner.y {
             return None;
         }
-        let q = (m - vec2(0.0, BAR) + self.origin()) / TILE;
+        let q = (m - corner + self.origin()) / TILE;
         let (x, y) = (q.x.floor(), q.y.floor());
         (x >= 0.0 && y >= 0.0 && (x as usize) < self.map.width && (y as usize) < self.map.height)
             .then_some((x as usize, y as usize))
@@ -152,9 +167,10 @@ impl MapView {
     pub fn draw(&self) {
         let origin = self.origin();
         let (x0, y0) = ((origin.x / TILE).floor() as usize, (origin.y / TILE).floor() as usize);
+        let view = view_rect();
         let (x1, y1) = (
-            (x0 + (L_W / TILE) as usize + 2).min(self.map.width),
-            (y0 + ((L_H - BAR) / TILE) as usize + 2).min(self.map.height),
+            (x0 + (view.w / TILE) as usize + 2).min(self.map.width),
+            (y0 + ((view.h - BAR) / TILE) as usize + 2).min(self.map.height),
         );
         for y in y0..y1 {
             for x in x0..x1 {
@@ -162,7 +178,7 @@ impl MapView {
             }
         }
         self.draw_path();
-        let hero = self.shown - origin + vec2(0.0, BAR);
+        let hero = self.shown - origin + Self::field_corner();
         draw_hero(hero);
         self.draw_bar();
     }
@@ -218,23 +234,25 @@ impl MapView {
     }
 
     fn draw_bar(&self) {
-        draw_rectangle(0.0, 0.0, L_W, BAR, Color::new(0.10, 0.08, 0.06, 1.0));
-        draw_rectangle(0.0, BAR - 3.0, L_W, 3.0, Color::new(0.55, 0.40, 0.20, 1.0));
+        let view = view_rect();
+        draw_rectangle(view.x, view.y, view.w, BAR, Color::new(0.10, 0.08, 0.06, 1.0));
+        draw_rectangle(view.x, view.y + BAR - 3.0, view.w, 3.0, Color::new(0.55, 0.40, 0.20, 1.0));
+        let (left, top) = (view.x + 20.0, view.y);
         let h = &self.hero;
         let stats = format!(
             "Day {}    Movement {}/{}    Gold {}   Wood {}   Ore {}",
             h.day, h.movement, DAILY_MOVEMENT, h.gold, h.wood, h.ore
         );
-        text_at(&stats, 20.0, 26.0, 24.0, WHITE);
-        text_at(&format!("Seed {}", self.seed), L_W - 150.0, 26.0, 22.0, GRAY);
+        text_at(&stats, left, top + 26.0, 24.0, WHITE);
+        text_at(&format!("Seed {}", self.seed), view.x + view.w - 130.0, top + 26.0, 22.0, GRAY);
         let info = match self.hovered().and_then(|p| self.map.object(p)) {
             Some(Object::Monster { tier, count }) => format!("Neutral army: {} x{count}", foe_unit(tier).name),
             Some(Object::Resource { kind, amount }) => format!("{amount} {}", resource_name(kind)),
             None => self.message.clone(),
         };
-        text_at(&info, 20.0, 52.0, 20.0, Color::new(0.9, 0.85, 0.6, 1.0));
+        text_at(&info, left, top + 52.0, 20.0, Color::new(0.9, 0.85, 0.6, 1.0));
         let army: Vec<String> = h.army.iter().map(|(kind, n)| format!("{} {n}", kind.name)).collect();
-        text_at(&format!("Army: {}", army.join(", ")), 20.0, 76.0, 20.0, Color::new(0.6, 0.75, 0.95, 1.0));
+        text_at(&format!("Army: {}", army.join(", ")), left, top + 76.0, 20.0, Color::new(0.6, 0.75, 0.95, 1.0));
     }
 }
 
