@@ -8,3 +8,6 @@
 *.zip binary
 *.docx binary
 *.xlsx binary
+
+# Сторонние пакеты: байты как есть, иначе не сходятся контрольные суммы cargo.
+vendor/** -text
