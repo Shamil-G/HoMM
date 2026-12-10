@@ -56,7 +56,9 @@ fn line(units: &[(UnitType, u32)], side: Side, col: i32) -> Vec<Stack> {
         .iter()
         .zip(START_ROWS)
         .map(|(&(kind, count), row)| {
-            let stack = Stack::new(kind, count, side, Hex::new(col, row));
+            // крупный отряд стоит головой на колонку глубже, хвостом у края поля
+            let head = if kind.wide { col + if side == Side::Attacker { 1 } else { -1 } } else { col };
+            let stack = Stack::new(kind, count, side, Hex::new(head, row));
             if kind.scout {
                 stack.with_pre_battle_move()
             } else {
@@ -91,7 +93,7 @@ fn try_layout(rng: &mut Rng, base: &[Stack], ambush: bool) -> Option<(Vec<Stack>
     let wanted = rng.range(7, 11) as usize;
     while obstacles.len() < wanted {
         let h = Hex::new(rng.range(1, 13) as i32, rng.range(0, 10) as i32);
-        if !obstacles.contains(&h) {
+        if !obstacles.contains(&h) && !stacks.iter().any(|s| s.occupies(h)) {
             obstacles.push(h);
         }
     }
@@ -177,18 +179,45 @@ pub fn try_place(plan: &mut [Stack], obstacles: &[Hex], idx: usize, to: Hex) -> 
     if to.col > max_col || (hidden && !to.neighbors().iter().any(|n| obstacles.contains(n))) {
         return false;
     }
-    match plan.iter().position(|s| s.pos == to) {
+    if plan[idx].kind.wide {
+        return try_place_wide(plan, obstacles, idx, to);
+    }
+    match plan.iter().position(|s| s.occupies(to)) {
         None => {
             plan[idx].pos = to;
             true
         }
-        Some(other) if other != idx && is_placeable(&plan[other]) && plan[other].hidden == hidden => {
+        Some(other) if other != idx && is_placeable(&plan[other]) && plan[other].hidden == hidden && !plan[other].kind.wide => {
             let old = plan[idx].pos;
             plan[idx].pos = to;
             plan[other].pos = old;
             true
         }
         Some(_) => false,
+    }
+}
+
+/// Крупный отряд ставится головой на `to`: хвост (слева) тоже должен быть в зоне, на поле, без препятствий и чужих
+/// отрядов. Двух крупных можно поменять местами, с обычным отрядом не меняется.
+fn try_place_wide(plan: &mut [Stack], obstacles: &[Hex], idx: usize, to: Hex) -> bool {
+    let tail = to.neighbors()[plan[idx].tail_dir];
+    let ok = |h: Hex| h.in_bounds() && h.col <= PLAYER_ZONE_MAX_COL && !obstacles.contains(&h);
+    if !ok(to) || !ok(tail) {
+        return false;
+    }
+    let others: Vec<usize> = (0..plan.len()).filter(|&i| i != idx && (plan[i].occupies(to) || plan[i].occupies(tail))).collect();
+    match others[..] {
+        [] => {
+            plan[idx].pos = to;
+            true
+        }
+        [other] if is_placeable(&plan[other]) && plan[other].kind.wide && plan[other].pos == to => {
+            let old = plan[idx].pos;
+            plan[idx].pos = to;
+            plan[other].pos = old;
+            true
+        }
+        _ => false,
     }
 }
 
@@ -220,11 +249,11 @@ mod tests {
                 assert!(crate::battle::unit::ALL_UNITS.iter().all(|u| kinds.contains(&u.name)), "seed {seed}: нет вида");
                 assert_eq!(stacks.iter().filter(|s| s.side == side && s.hidden).count(), 1, "seed {seed}: нужна одна засада");
             }
-            let mut spots: Vec<Hex> = stacks.iter().map(|s| s.pos).collect();
+            let mut spots: Vec<Hex> = stacks.iter().flat_map(|s| s.cells()).collect();
             spots.sort_by_key(|h| (h.col, h.row));
             spots.dedup();
-            assert_eq!(spots.len(), stacks.len(), "seed {seed}: два отряда на одном гексе");
-            assert!(stacks.iter().all(|s| !obstacles.contains(&s.pos)), "seed {seed}: отряд на препятствии");
+            assert_eq!(spots.len(), stacks.iter().map(|s| s.cells().count()).sum::<usize>(), "seed {seed}: два отряда на одном гексе");
+            assert!(stacks.iter().all(|s| s.cells().all(|c| c.in_bounds() && !obstacles.contains(&c))), "seed {seed}: отряд на препятствии или за краем");
             let reach = flood(stacks[0].pos, &obstacles);
             assert!(stacks.iter().all(|s| reach.contains(&s.pos)), "seed {seed}: отряд отрезан");
             let battle = Battle::with_obstacles(stacks, &obstacles, seed);
@@ -263,7 +292,7 @@ mod tests {
         let (mut plan, obstacles) = skirmish_plan(3);
         let (first, second) = (0, 1);
         let p1 = plan[second].pos;
-        let free = (0..11).map(|row| Hex::new(1, row)).find(|h| !obstacles.contains(h) && !plan.iter().any(|s| s.pos == *h)).unwrap();
+        let free = (0..11).map(|row| Hex::new(1, row)).find(|h| !obstacles.contains(h) && !plan.iter().any(|s| s.occupies(*h))).unwrap();
         assert!(try_place(&mut plan, &obstacles, first, free));
         assert_eq!(plan[first].pos, free);
         // обмен местами с другим своим отрядом
@@ -287,13 +316,13 @@ mod tests {
         let spot = |ok: bool| {
             (0..=AMBUSH_MAX_COL + 2)
                 .flat_map(|c| (0..11).map(move |r| Hex::new(c, r)))
-                .find(|h| !obstacles.contains(h) && !plan.iter().any(|s| s.pos == *h) && cover(h) == ok && (ok == (h.col <= AMBUSH_MAX_COL)))
+                .find(|h| !obstacles.contains(h) && !plan.iter().any(|s| s.occupies(*h)) && cover(h) == ok && (ok == (h.col <= AMBUSH_MAX_COL)))
                 .unwrap()
         };
         let good = spot(true);
         assert!(try_place(&mut plan, &obstacles, ambush, good));
         assert_eq!(plan[ambush].pos, good);
-        let bare = (0..11).map(|r| Hex::new(0, r)).find(|h| !obstacles.contains(h) && !plan.iter().any(|s| s.pos == *h) && !cover(h)).unwrap();
+        let bare = (0..11).map(|r| Hex::new(0, r)).find(|h| !obstacles.contains(h) && !plan.iter().any(|s| s.occupies(*h)) && !cover(h)).unwrap();
         assert!(!try_place(&mut plan, &obstacles, ambush, bare), "без укрытия засады нет");
         // обычный отряд не меняется местами с засадой
         let at = plan[ambush].pos;
@@ -308,7 +337,7 @@ mod tests {
         // препятствий в зоне может не быть: проверяем отказ искусственным списком
         let fake = [Hex::new(1, 0)];
         assert!(!try_place(&mut plan, &fake, 0, Hex::new(1, 0)));
-        let target = (0..11).map(|row| Hex::new(2, row)).find(|h| !obstacles.contains(h) && !plan.iter().any(|s| s.pos == *h)).unwrap();
+        let target = (0..11).map(|row| Hex::new(2, row)).find(|h| !obstacles.contains(h) && !plan.iter().any(|s| s.occupies(*h))).unwrap();
         assert!(try_place(&mut plan, &obstacles, 0, target));
         let battle = Battle::with_obstacles(plan, &obstacles, 5);
         assert_eq!(battle.stacks[0].pos, target);

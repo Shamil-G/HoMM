@@ -37,7 +37,7 @@ fn path_distances(battle: &Battle, sources: impl Iterator<Item = Hex>) -> [i32; 
 
 /// Во сколько раз усилится удар по `enemy` с гекса `from` (засада считается флангом).
 pub fn bonus(me: &Stack, enemy: &Stack, from: Hex) -> f64 {
-    let mut hit = surprise::classify(enemy.facing, enemy.pos.direction_to(from));
+    let mut hit = surprise::classify(enemy.facing, enemy.nearest_cell(from).direction_to(from));
     let from_ambush = me.hidden || enemy.stun_hits > 0;
     if from_ambush {
         hit = hit.max(surprise::Hit::Flank);
@@ -81,13 +81,13 @@ fn scout_action(battle: &Battle, actor: usize) -> Option<Action> {
     let target = enemies.iter().copied().max_by(|a, b| value(a).total_cmp(&value(b)))?;
     // Осторожный: встаёт в двух-трёх клетках от цели (сначала два, затем три), не вплотную (вплотную его бьют),
     // и стоит; уже стоящего в четырёх не трогает: второй подход на виду у врага обычно ему стоит жизни.
-    if (2..=4).contains(&me.pos.distance(target.pos)) {
+    if (2..=4).contains(&me.distance_to_stack(target)) {
         return Some(Action::Pass);
     }
     let reachable = battle.reachable(actor);
-    let safe = |h: &Hex| enemies.iter().all(|e| e.pos.distance(*h) > 1);
-    let at = |d: i32| reachable.iter().copied().filter(|h| h.distance(target.pos) == d && safe(h)).min_by_key(|h| h.distance(me.pos));
-    let to = at(2).or_else(|| at(3)).or_else(|| reachable.iter().copied().min_by_key(|h| h.distance(target.pos)))?;
+    let safe = |h: &Hex| enemies.iter().all(|e| e.distance_to(*h) > 1);
+    let at = |d: i32| reachable.iter().copied().filter(|h| target.distance_to(*h) == d && safe(h)).min_by_key(|h| h.distance(me.pos));
+    let to = at(2).or_else(|| at(3)).or_else(|| reachable.iter().copied().min_by_key(|h| target.distance_to(*h)))?;
     Some(if to == me.pos { Action::Pass } else { Action::Move { to } })
 }
 
@@ -143,10 +143,10 @@ pub fn choose_action_ranked(battle: &Battle, rank: impl Fn(usize) -> usize) -> A
     let reachable = battle.reachable(actor);
     let mut best: Option<(usize, f64, Action)> = None;
     for (target, enemy) in enemies() {
-        let Some((from, pm)) = reachable
-            .iter()
-            .filter(|h| h.distance(enemy.pos) == 1)
-            .map(|&h| (h, bonus(me, enemy, h)))
+        let Some((from, pm)) = battle
+            .positions_to_strike(actor, target, &reachable, true)
+            .into_iter()
+            .map(|h| (h, bonus(me, enemy, h)))
             .max_by(|a, b| a.1.total_cmp(&b.1))
         else {
             continue;
@@ -165,7 +165,7 @@ pub fn choose_action_ranked(battle: &Battle, rank: impl Fn(usize) -> usize) -> A
         return Action::Pass; // сидим в засаде, пока не появится удар
     }
     let dist = if enemies().next().is_some() {
-        path_distances(battle, enemies().map(|(_, e)| e.pos))
+        path_distances(battle, enemies().flat_map(|(_, e)| e.cells()))
     } else {
         path_distances(battle, far_edge(me.side).filter(|h| !battle.is_obstacle(*h)))
     };

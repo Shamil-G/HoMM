@@ -82,6 +82,7 @@ mod tests {
             cost: 1,
             shots: 0,
             scout: false,
+            wide: false,
         }
     }
 
