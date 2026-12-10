@@ -1,0 +1,97 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 380" width="480" height="570">
+  <defs>
+    <linearGradient id="tunic" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#5fae4e"/><stop offset="1" stop-color="#2f6b32"/>
+    </linearGradient>
+    <linearGradient id="cloak" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#2f6b32"/><stop offset="1" stop-color="#17381b"/>
+    </linearGradient>
+    <linearGradient id="hood" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#4f9a45"/><stop offset="1" stop-color="#245a2a"/>
+    </linearGradient>
+    <linearGradient id="skin" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#f3c9a0"/><stop offset="1" stop-color="#d79d72"/>
+    </linearGradient>
+    <linearGradient id="leather" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#8a5a33"/><stop offset="1" stop-color="#4e3019"/>
+    </linearGradient>
+    <linearGradient id="wood" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#b5793d"/><stop offset="1" stop-color="#6f431f"/>
+    </linearGradient>
+    <radialGradient id="ground" cx="0.5" cy="0.5" r="0.5">
+      <stop offset="0" stop-color="#000" stop-opacity="0.45"/><stop offset="1" stop-color="#000" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <g stroke="#1b1b1b" stroke-width="3" stroke-linejoin="round" stroke-linecap="round">
+    <!-- тень на земле -->
+    <ellipse cx="150" cy="352" rx="92" ry="16" fill="url(#ground)" stroke="none"/>
+
+    <!-- плащ сзади -->
+    <path d="M122 112 C96 150 78 200 70 262 C88 252 100 262 116 256 C124 250 134 258 146 250 L150 130 Z" fill="url(#cloak)"/>
+
+    <!-- колчан со стрелами -->
+    <g transform="rotate(-14 125 140)">
+      <rect x="112" y="96" width="26" height="86" rx="9" fill="url(#leather)"/>
+      <line x1="118" y1="100" x2="118" y2="64" stroke="#d9d2b8" stroke-width="2.5"/>
+      <line x1="126" y1="100" x2="127" y2="58" stroke="#d9d2b8" stroke-width="2.5"/>
+      <line x1="134" y1="100" x2="136" y2="62" stroke="#d9d2b8" stroke-width="2.5"/>
+      <path d="M118 66 l-7 -10 l9 3 z" fill="#d9503f" stroke="#7a1f16" stroke-width="1.5"/>
+      <path d="M127 60 l-7 -10 l9 3 z" fill="#e8c34a" stroke="#7a5f16" stroke-width="1.5"/>
+      <path d="M136 64 l-7 -10 l9 3 z" fill="#d9503f" stroke="#7a1f16" stroke-width="1.5"/>
+      <rect x="112" y="128" width="26" height="9" fill="#c79a4a" stroke="#6b4a18" stroke-width="2"/>
+    </g>
+
+    <!-- задняя нога -->
+    <path d="M128 214 L152 214 L142 316 L106 316 Z" fill="#6a5535"/>
+    <path d="M100 312 L146 312 C150 326 150 338 140 342 L92 342 C86 330 92 316 100 312 Z" fill="url(#leather)"/>
+    <!-- передняя нога -->
+    <path d="M150 214 L178 214 L206 312 L170 318 Z" fill="#7a6340"/>
+    <path d="M166 312 L212 304 C220 318 220 332 212 340 L168 346 C160 334 160 320 166 312 Z" fill="url(#leather)"/>
+    <path d="M168 326 L214 320" stroke="#c79a4a" stroke-width="2.5" fill="none"/>
+
+    <!-- туника -->
+    <path d="M116 118 L186 118 C190 150 184 190 180 226 L124 226 C118 190 112 150 116 118 Z" fill="url(#tunic)"/>
+    <path d="M124 226 L180 226 L186 252 L118 252 Z" fill="#3f8a3c"/>
+    <path d="M150 118 L150 226" stroke="#245a2a" stroke-width="2" fill="none"/>
+    <!-- пояс -->
+    <rect x="118" y="204" width="66" height="14" rx="3" fill="url(#leather)"/>
+    <rect x="144" y="202" width="16" height="18" rx="3" fill="#f0cf5a" stroke="#7a5f16" stroke-width="2"/>
+    <!-- нож на поясе -->
+    <path d="M176 218 L184 252 L176 252 Z" fill="#cfd6dc" stroke="#555" stroke-width="2"/>
+
+    <!-- дальняя рука, держит лук, вытянута вперёд -->
+    <path d="M176 126 L246 132" stroke="#1b1b1b" stroke-width="20" fill="none"/>
+    <path d="M176 126 L246 132" stroke="url(#tunic)" stroke-width="14" fill="none"/>
+    <circle cx="250" cy="133" r="9" fill="url(#skin)"/>
+
+    <!-- лук -->
+    <path d="M232 38 C292 100 292 168 232 232" fill="none" stroke="#1b1b1b" stroke-width="12"/>
+    <path d="M232 38 C292 100 292 168 232 232" fill="none" stroke="url(#wood)" stroke-width="7"/>
+    <rect x="248" y="124" width="14" height="22" rx="4" fill="#4e3019"/>
+    <circle cx="232" cy="38" r="4.5" fill="#f0cf5a" stroke-width="2"/>
+    <circle cx="232" cy="232" r="4.5" fill="#f0cf5a" stroke-width="2"/>
+
+    <!-- тетива -->
+    <polyline points="232,38 152,130 232,232" fill="none" stroke="#f1efe4" stroke-width="2"/>
+    <!-- стрела -->
+    <line x1="152" y1="130" x2="262" y2="138" stroke="#e5d9b4" stroke-width="4"/>
+    <path d="M262 138 L284 141 L264 147 Z" fill="#cfd6dc" stroke-width="2"/>
+    <path d="M156 130 l-16 -9 l4 11 l-6 9 z" fill="#d9503f" stroke="#7a1f16" stroke-width="1.5"/>
+
+    <!-- голова -->
+    <path d="M127 108 C119 72 144 54 170 66 C188 76 186 98 180 112 C172 124 144 124 127 108 Z" fill="url(#skin)"/>
+    <!-- капюшон -->
+    <path d="M122 104 C108 54 148 36 176 58 C198 74 194 100 184 114 C176 94 160 84 140 90 C136 98 134 104 122 104 Z" fill="url(#hood)"/>
+    <path d="M122 104 C100 112 92 126 90 142 C104 134 114 126 126 122 Z" fill="#245a2a"/>
+    <!-- лицо: бровь, глаз, нос, рот -->
+    <path d="M160 85 L176 82" stroke="#3a2412" stroke-width="3" fill="none"/>
+    <circle cx="170" cy="92" r="3.2" fill="#1b1b1b" stroke="none"/>
+    <path d="M178 96 L184 106 L177 106" fill="none" stroke="#b97a52" stroke-width="2.5"/>
+    <path d="M166 112 L176 111" stroke="#8a4a35" stroke-width="2.5" fill="none"/>
+
+    <!-- ближняя рука тянет тетиву к щеке -->
+    <path d="M140 138 L106 132 L148 130" stroke="#1b1b1b" stroke-width="20" fill="none"/>
+    <path d="M140 138 L106 132 L148 130" stroke="url(#tunic)" stroke-width="14" fill="none"/>
+    <circle cx="152" cy="130" r="8" fill="url(#skin)"/>
+  </g>
+</svg>

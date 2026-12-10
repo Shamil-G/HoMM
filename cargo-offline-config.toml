@@ -1,0 +1,9 @@
+# Скопировать в .cargo\config.toml (папка .cargo уже есть):
+#   copy cargo-offline-config.toml .cargo\config.toml
+# Пакеты берутся из папки vendor, интернет не нужен.
+# Чтобы вернуться к crates.io, удалите .cargo\config.toml.
+[source.crates-io]
+replace-with = "vendored-sources"
+
+[source.vendored-sources]
+directory = "vendor"

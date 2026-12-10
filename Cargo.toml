@@ -1,0 +1,20 @@
+[package]
+name = "homm"
+version = "0.1.0"
+edition = "2021"
+default-run = "homm"
+# Бенчмарки (benches/battle.rs) отключены, пока нет доступа к crates.io для criterion.
+# Чтобы вернуть: убрать autobenches = false, добавить criterion в [dev-dependencies] и секцию [[bench]].
+autobenches = false
+
+# lib: src/lib.rs, bin: src/main.rs и src/bin/*.rs подхватываются автоматически.
+
+[dependencies]
+macroquad = "0.4.16"
+
+# [dev-dependencies]
+# criterion = "0.8.2"
+#
+# [[bench]]
+# name = "battle"
+# harness = false
