@@ -6,6 +6,7 @@
 
 mod fx;
 mod layout;
+mod mapview;
 mod player;
 mod scenery;
 
@@ -1308,10 +1309,58 @@ async fn main() {
     }
     app.hover_override = hover;
 
+    // Без параметров игра открывается на карте приключений; --battle — сразу бой, --map для скриншота карты.
+    let mut adventure = (args.iter().any(|a| a == "--map")
+        || (screenshot.is_none() && !args.iter().any(|a| a == "--battle")))
+    .then(|| mapview::MapView::new(1));
+    // Клетка карты, за которую сейчас идёт бой.
+    let mut fight_for: Option<(usize, usize)> = None;
+
     let mut frame = 0u32;
     let mut fullscreen = false;
     loop {
         let frame_start = std::time::Instant::now();
+        if fight_for.is_none() {
+            if let Some(view) = adventure.as_mut() {
+                if is_key_pressed(KeyCode::Escape) {
+                    break;
+                }
+                if is_key_pressed(KeyCode::F) {
+                    fullscreen = !fullscreen;
+                    set_fullscreen(fullscreen);
+                }
+                let dt = if screenshot.is_some() { 1.0 / 60.0 } else { get_frame_time() };
+                if let mapview::Event::Fight { target, seed } = view.update(dt) {
+                    app = App::new(seed);
+                    fight_for = Some(target);
+                    continue;
+                }
+                SCALE_BITS.store(fit_scale().to_bits(), Ordering::Relaxed);
+                set_default_camera();
+                draw_background();
+                set_camera(&world_camera());
+                view.draw();
+                frame += 1;
+                if let Some((path, _)) = &screenshot {
+                    if frame == 10 {
+                        get_screen_data().export_png(path);
+                        break;
+                    }
+                }
+                std::thread::sleep(std::time::Duration::from_micros(16_000).saturating_sub(frame_start.elapsed()));
+                next_frame().await;
+                continue;
+            }
+        }
+        if let Some(target) = fight_for {
+            if app.battle.outcome() != Outcome::Ongoing && is_key_pressed(KeyCode::Enter) {
+                if let Some(view) = adventure.as_mut() {
+                    view.finish_fight(target, app.battle.outcome() == Outcome::Winner(Side::Attacker));
+                }
+                fight_for = None;
+                continue;
+            }
+        }
         if is_key_pressed(KeyCode::H) {
             app.human = !app.human;
             app.timer = 0.0;
@@ -1406,6 +1455,9 @@ async fn main() {
         draw_preview(&app);
         draw_floats(&app);
         draw_hud(&app, &diff, &records);
+        if fight_for.is_some() && app.battle.outcome() != Outcome::Ongoing {
+            text_centered("Enter: return to the map", L_W / 2.0, L_H - 12.0, 24, YELLOW);
+        }
 
         frame += 1;
         if let Some((path, _)) = &screenshot {

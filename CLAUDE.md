@@ -18,6 +18,7 @@
 
 ## Устройство проекта
 - `src/battle/` — логика боя без отрисовки: `hex` (поле 15×11, offset «odd-r», направления 0 E, 1 NE, 2 NW, 3 W, 4 SW, 5 SE), `unit`, `damage`, `rng` (детерминированный SplitMix64), `surprise` (фланг, тыл), `ai`, `mod` (ход боя).
+- `src/adventure/` — карта приключений без отрисовки (генерация по seed, проходимость, герой); окно карты — `src/mapview.rs`.
 - `src/main.rs`, `src/layout.rs`, `src/player.rs` — окно macroquad, раскладка, клики.
 - `src/bin/simulate.rs` — симулятор боёв. `tests/` — интеграционные тесты. `benches/` — criterion, сейчас отключён.
 - Логика отделена от отрисовки; случайность только через seed.

@@ -5,6 +5,9 @@ use crate::battle::rng::Rng;
 use std::cmp::Reverse;
 use std::collections::BinaryHeap;
 
+mod hero;
+pub use hero::{Hero, Step, DAILY_MOVEMENT};
+
 pub type Pos = (usize, usize);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
