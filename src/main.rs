@@ -534,6 +534,21 @@ fn text_centered(text: &str, x: f32, y: f32, size: u16, color: Color) {
     text_at(text, x - d.width / 2.0, y, f32::from(size), color);
 }
 
+/// Табличка отряда: число существ на тёмной подложке, под ним тонкая полоска здоровья в приглушённом цвете стороны.
+/// `(x, y)` — середина строки с числом (по её базовой линии).
+fn draw_count_badge(x: f32, y: f32, s: &Stack) {
+    let text = s.count().to_string();
+    let w = 16.0 + 11.0 * text.len() as f32;
+    let (left, top) = (x - w / 2.0, y - 17.0);
+    draw_rectangle(left, top, w, 25.0, Color::new(0.07, 0.08, 0.09, 0.72));
+    text_centered(&text, x, y, 20, Color::new(0.96, 0.93, 0.85, 1.0));
+    let frac = s.hp_pool as f32 / (s.initial_count * s.kind.hp) as f32;
+    let (bx, by, bw) = (left + 4.0, y + 3.0, w - 8.0);
+    draw_rectangle(bx, by, bw, 3.0, Color::new(1.0, 1.0, 1.0, 0.12));
+    let fill = mix(side_color(s.side), Color::new(0.55, 0.55, 0.55, 1.0), 0.3);
+    draw_rectangle(bx, by, bw * frac, 3.0, fill);
+}
+
 fn mix(a: Color, b: Color, t: f32) -> Color {
     Color::new(a.r + (b.r - a.r) * t, a.g + (b.g - a.g) * t, a.b + (b.b - a.b) * t, a.a + (b.a - a.a) * t)
 }
@@ -1051,13 +1066,7 @@ fn draw_stacks(app: &App) {
             text_centered("x2", p.x + BASE_RX, p.y - 24.0, 18, Color::new(1.0, 0.3, 0.25, 1.0));
         }
         if alive {
-            let count = s.count().to_string();
-            text_centered(&count, base.x + 1.0, base.y + 6.5, 20, Color::new(0.0, 0.0, 0.0, 0.7));
-            text_centered(&count, base.x, base.y + 5.5, 20, WHITE);
-            let frac = s.hp_pool as f32 / (s.initial_count * s.kind.hp) as f32;
-            let (x, y, w) = (p.x - BASE_RX, base.y + BASE_RY + 3.0, BASE_RX * 2.0);
-            draw_rectangle(x - 1.0, y - 1.0, w + 2.0, 8.0, Color::new(0.0, 0.0, 0.0, 0.75));
-            draw_rectangle(x, y, w * frac, 6.0, Color::new(1.0 - frac * 0.7, 0.35 + frac * 0.55, 0.25, 1.0));
+            draw_count_badge(base.x, base.y + 5.5, s);
         }
     }
 }

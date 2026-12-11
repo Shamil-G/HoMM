@@ -58,14 +58,14 @@ const GOLD: Color = Color::new(0.95, 0.78, 0.22, 1.0);
 const WHITE: Color = Color::new(0.96, 0.96, 0.98, 1.0);
 const LEATHER: Color = Color::new(0.45, 0.30, 0.16, 1.0);
 
-/// Высота фигуры вида `name` в единицах гекса: над ней рисуются подписи.
+/// Рост фигуры вида `name` в единицах гекса: масштаб модели (её рост 1) и высота подписей над ней.
+/// На отряд одна фигура, поэтому она крупная: сразу видно, кто это.
 pub fn height(name: &str) -> f32 {
-    1.4 * match name {
-        "Gryphon" => 1.0,
-        "Champion" => 1.7,
-        "Seraph" => 2.0,
-        "Scout" => 0.85,
-        _ => 1.15,
+    2.1 * match name {
+        "Champion" => 1.25,
+        "Seraph" => 1.3,
+        "Scout" => 0.9,
+        _ => 1.0,
     }
 }
 
@@ -112,12 +112,15 @@ pub fn draw_figure(geo: &mut Geo, name: &str, p: Pose, team: Color) {
 }
 
 /// Крылья из перьев и нимб серафима для модели с костями (в наборе моделей крыльев нет). Оси и рост — как у модели:
-/// рост 1, крылья растут из спины и раскрыты вверх-назад, маховые перья длиннее к концу крыла.
-pub fn wings_and_halo(geo: &mut Geo, p: &Pose) {
+/// рост 1, крылья растут из спины, маховые перья длиннее к концу крыла. `open` от 0 до 1: 0 — крылья сложены вдоль
+/// спины (в стойке они лишь чуть шевелятся), 1 — раскрыты и машут.
+pub fn wings_and_halo(geo: &mut Geo, p: &Pose, open: f32) {
     let mut halo = Geo::new();
     halo.flat_ring(p.at(0.09, 1.1, 0.0), 0.2 * p.scale, 0.045 * p.scale, 20, 0.0, p.color(Color::new(1.0, 0.88, 0.35, 1.0)));
     halo.flush();
-    let beat = (p.time * 2.2).sin() * 0.14;
+    let open = open.max(0.06 + 0.05 * (p.time * 1.3).sin());
+    // в движении машут: крыло ходит вверх-вниз вокруг плеча, вниз чуть меньше
+    let beat = (0.15 + 0.45 * (p.time * 7.0).sin()) * open;
     for side in [-1.0f32, 1.0] {
         let root = vec3(-0.14, 0.62, 0.07 * side);
         // взмах: поворот вокруг оси «вперёд» через корень крыла
@@ -128,7 +131,9 @@ pub fn wings_and_halo(geo: &mut Geo, p: &Pose) {
             p.at(q.x, q.y, q.z)
         };
         // передняя кромка: плечо, локоть, запястье, конец
-        let edge = [root, vec3(-0.26, 0.86, 0.3 * side), vec3(-0.36, 1.02, 0.56 * side), vec3(-0.44, 1.0, 0.8 * side)];
+        let spread = [root, vec3(-0.26, 0.86, 0.3 * side), vec3(-0.36, 1.02, 0.56 * side), vec3(-0.44, 1.0, 0.8 * side)];
+        let folded = [root, vec3(-0.2, 0.8, 0.13 * side), vec3(-0.27, 0.82, 0.17 * side), vec3(-0.33, 0.74, 0.19 * side)];
+        let edge: [Vec3; 4] = std::array::from_fn(|k| folded[k].lerp(spread[k], open));
         let point = |u: f32| {
             let f = u * 3.0;
             let k = (f.floor() as usize).min(2);
@@ -141,11 +146,12 @@ pub fn wings_and_halo(geo: &mut Geo, p: &Pose) {
                 let u = (k as f32 + 0.5) / N as f32;
                 let base = point(u) + vec3(lift, 0.0, 0.0);
                 let tangent = (point((u + 0.02).min(1.0)) - point((u - 0.02).max(0.0))).normalize();
-                // у тела перья смотрят вниз-назад, к концу крыла разворачиваются наружу
-                let down = vec3(-0.35, -1.0, 0.1 * side).normalize();
-                let out = vec3(-0.45, -0.3, side).normalize();
+                // у тела перья смотрят вниз-назад, к концу раскрытого крыла разворачиваются наружу; у сложенного
+                // все свисают вдоль спины
+                let down = vec3(-0.35, -1.0, 0.1 * side).normalize().lerp(vec3(-0.25, -1.0, 0.03 * side).normalize(), 1.0 - open);
+                let out = vec3(-0.45, -0.3, side).normalize().lerp(vec3(-0.5, -0.85, 0.05 * side).normalize(), 1.0 - open);
                 let dir = down.lerp(out, u * u).normalize();
-                let len = reach * (0.28 + 0.32 * u);
+                let len = reach * (0.28 + 0.32 * u) * (1.0 + 0.4 * (1.0 - open));
                 let w = width * (0.8 + 0.4 * u);
                 let (b0, b1) = (base - tangent * w * 0.25, base + tangent * w * 0.25);
                 let mid = base + dir * len * 0.6;
@@ -161,23 +167,6 @@ pub fn wings_and_halo(geo: &mut Geo, p: &Pose) {
                 geo.sheet(m0, m1, tip, tip, p.color(tip_c));
             }
         }
-    }
-}
-
-/// Смещения фигур отряда вдоль тела (в единицах гекса) и общий масштаб: от одной до трёх фигур.
-/// У крупного отряда фигуры расставлены вдоль двух гексов, у обычного — кучкой.
-pub fn group(n: usize, wide: bool) -> (f32, Vec<(f32, f32)>) {
-    if wide {
-        return match n {
-            1 => (1.6, vec![(0.0, 0.0)]),
-            2 => (1.4, vec![(0.85, 0.0), (-0.85, 0.0)]),
-            _ => (1.2, vec![(1.2, 0.0), (0.0, 0.2), (-1.2, 0.0)]),
-        };
-    }
-    match n {
-        1 => (1.5, vec![(0.0, 0.0)]),
-        2 => (1.3, vec![(0.2, 0.34), (-0.2, -0.34)]),
-        _ => (1.1, vec![(0.34, 0.0), (-0.24, -0.44), (-0.24, 0.44)]),
     }
 }
 
@@ -198,17 +187,6 @@ mod tests {
         assert!(ne.x > 1.0 && ne.z < 2.0, "{ne:?}");
         // вверх остаётся вверх, размер масштабируется
         assert_eq!(pose(1.0).at(0.0, 1.0, 0.0), vec3(1.0, 2.0, 2.0));
-    }
-
-    #[test]
-    fn groups_have_one_to_three_figures_and_wide_ones_spread_along_the_body() {
-        for wide in [false, true] {
-            for n in 1..=3 {
-                assert_eq!(group(n, wide).1.len(), n);
-            }
-        }
-        assert!(group(3, true).1.iter().any(|o| o.0.abs() > 1.0), "крупные расставлены вдоль двух гексов");
-        assert!(group(3, false).1.iter().all(|o| o.0.abs() < 0.6 && o.1.abs() < 0.6));
     }
 
     #[test]

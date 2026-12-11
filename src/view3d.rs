@@ -6,7 +6,7 @@ use crate::gfx3d::{shade, Cam, Geo};
 use crate::models3d::{self, Pose};
 use crate::scenery::{self, DecalKind, ObstacleKind};
 use crate::skinned::{self, Anim};
-use crate::{figure_count, fit_scale, side_color, stack_center, App, HEX_SIZE, L_H, L_W, ORIGIN};
+use crate::{fit_scale, side_color, stack_center, App, HEX_SIZE, L_H, L_W, ORIGIN};
 use crate::{fx, scenarios, text_centered};
 use homm::battle::hex::{Hex, HEIGHT, WIDTH};
 use homm::battle::unit::Stack;
@@ -294,40 +294,31 @@ fn draw_stacks(app: &App, geo: &mut Geo) {
         let tip = ground + vec3(yaw.cos() * rx * 0.88, 0.03, -yaw.sin() * rz * 0.88);
         geo.flat_disc(tip, 0.08, 0.08, 8, 0.0, Color::new(1.0, 1.0, 1.0, alpha));
         let body = Pose { pos: ground + vec3(0.0, 0.02, 0.0), yaw, scale: 1.0, alpha, flash, time: get_time() as f32 };
-        let (scale, offsets) = models3d::group(figure_count(s.count(), s.initial_count), wide);
         let sink = if alive { 0.0 } else { (1.0 - fade) * 0.4 };
-        // фигуры дальше от зрителя рисуются раньше
-        let mut spots: Vec<(Vec3, f32)> = offsets
-            .iter()
-            .map(|&(dx, dz)| {
-                let at = body.at(dx, 0.0, dz);
-                (at - vec3(0.0, sink, 0.0), at.z)
-            })
-            .collect();
-        spots.sort_by(|a, b| a.1.total_cmp(&b.1));
-        for (k, (at, _)) in spots.into_iter().enumerate() {
-            let pose = Pose { pos: at, scale, ..body };
-            let Some(model) = skinned::model(s.kind.name) else {
-                models3d::draw_figure(geo, s.kind.name, pose, team);
-                continue;
-            };
-            // модели одного роста: размер существа задаёт масштаб
-            let size = match s.kind.name {
-                "Champion" => 1.25,
-                "Seraph" => 1.3,
-                "Scout" => 0.9,
-                _ => 1.0,
-            };
-            let pose = Pose { scale: scale * size, ..pose };
-            if s.kind.name == "Seraph" {
-                models3d::wings_and_halo(geo, &pose);
-            }
-            geo.flush();
-            let (anim, t) = action(app, i, s, model);
-            // фигуры отряда в стойке и ходьбе не шагают в ногу
-            let t = if matches!(anim, Anim::Idle | Anim::Walk) { t + k as f32 * 0.37 + i as f32 * 0.23 } else { t };
-            model.draw(anim, t, &pose, team);
+        // одна крупная фигура на отряд (у крупного — между головой и хвостом)
+        let pose = Pose { pos: body.pos - vec3(0.0, sink, 0.0), scale: models3d::height(s.kind.name), ..body };
+        let Some(model) = skinned::model(s.kind.name) else {
+            models3d::draw_figure(geo, s.kind.name, pose, team);
+            continue;
+        };
+        let (anim, t) = action(app, i, s, model);
+        if s.kind.name == "Seraph" {
+            models3d::wings_and_halo(geo, &pose, wings_open(app, i, s, anim, t, model));
         }
+        geo.flush();
+        // отряды в стойке и ходьбе не шагают в ногу
+        let t = if matches!(anim, Anim::Idle | Anim::Walk) { t + i as f32 * 0.23 } else { t };
+        model.draw(anim, t, &pose, team);
+    }
+}
+
+/// Насколько раскрыты крылья: в стойке сложены, при ходьбе раскрыты (складываются, пока отряд подходит к гексу),
+/// при ударе раскрываются и снова складываются.
+fn wings_open(app: &App, i: usize, s: &Stack, anim: Anim, t: f32, model: &skinned::Model) -> f32 {
+    match anim {
+        Anim::Walk => ((app.shown[i] - stack_center(s)).length() / (HEX_SIZE * 0.3)).min(1.0),
+        Anim::Attack => (PI * t / model.duration(Anim::Attack)).sin().max(0.0),
+        _ => 0.0,
     }
 }
 
@@ -405,14 +396,7 @@ pub fn draw_overlay(app: &App) {
     for (i, s) in app.battle.stacks.iter().enumerate().filter(|(i, s)| s.is_alive() && app.seen(*i)) {
         let (c, _) = stack_place(app, i, s);
         let Some(base) = logical(vec3(c.x, TILE_H, c.y + 0.7)) else { continue };
-        let count = s.count().to_string();
-        text_centered(&count, base.x + 1.0, base.y + 1.0, 22, Color::new(0.0, 0.0, 0.0, 0.8));
-        text_centered(&count, base.x, base.y, 22, WHITE);
-        let frac = s.hp_pool as f32 / (s.initial_count * s.kind.hp) as f32;
-        let w = if s.kind.wide { 90.0 } else { 52.0 };
-        let (x, y) = (base.x - w / 2.0, base.y + 6.0);
-        draw_rectangle(x - 1.0, y - 1.0, w + 2.0, 8.0, Color::new(0.0, 0.0, 0.0, 0.75));
-        draw_rectangle(x, y, w * frac, 6.0, Color::new(1.0 - frac * 0.7, 0.35 + frac * 0.55, 0.25, 1.0));
+        crate::draw_count_badge(base.x, base.y, s);
         if s.marked {
             if let Some(m) = logical(vec3(c.x + 0.6, TILE_H + models3d::height(s.kind.name), c.y)) {
                 text_centered("x2", m.x, m.y, 20, Color::new(1.0, 0.3, 0.25, 1.0));
