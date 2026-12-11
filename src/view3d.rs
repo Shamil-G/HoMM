@@ -5,7 +5,8 @@
 use crate::gfx3d::{shade, Cam, Geo};
 use crate::models3d::{self, Pose};
 use crate::scenery::{self, DecalKind, ObstacleKind};
-use crate::{figure_count, fit_scale, side_color, App, HEX_SIZE, L_H, L_W, ORIGIN};
+use crate::skinned::{self, Anim};
+use crate::{figure_count, fit_scale, side_color, stack_center, App, HEX_SIZE, L_H, L_W, ORIGIN};
 use crate::{fx, scenarios, text_centered};
 use homm::battle::hex::{Hex, HEIGHT, WIDTH};
 use homm::battle::unit::Stack;
@@ -304,10 +305,54 @@ fn draw_stacks(app: &App, geo: &mut Geo) {
             })
             .collect();
         spots.sort_by(|a, b| a.1.total_cmp(&b.1));
-        for (at, _) in spots {
-            models3d::draw_figure(geo, s.kind.name, Pose { pos: at, scale, ..body }, team);
+        for (k, (at, _)) in spots.into_iter().enumerate() {
+            let pose = Pose { pos: at, scale, ..body };
+            let Some(model) = skinned::model(s.kind.name) else {
+                models3d::draw_figure(geo, s.kind.name, pose, team);
+                continue;
+            };
+            // модели одного роста: размер существа задаёт масштаб
+            let size = match s.kind.name {
+                "Champion" => 1.25,
+                "Seraph" => 1.3,
+                "Scout" => 0.9,
+                _ => 1.0,
+            };
+            let pose = Pose { scale: scale * size, ..pose };
+            if s.kind.name == "Seraph" {
+                models3d::wings_and_halo(geo, &pose);
+            }
+            geo.flush();
+            let (anim, t) = action(app, i, s, model);
+            // фигуры отряда в стойке и ходьбе не шагают в ногу
+            let t = if matches!(anim, Anim::Idle | Anim::Walk) { t + k as f32 * 0.37 + i as f32 * 0.23 } else { t };
+            model.draw(anim, t, &pose, team);
         }
     }
+}
+
+/// Анимация смерти и удара быстрее клипа: эффекты боя короче.
+const DEATH_SPEED: f32 = 1.6;
+const ATTACK_SPEED: f32 = 1.5;
+
+/// Что делает отряд `i` сейчас и сколько секунд клипа прошло.
+fn action(app: &App, i: usize, s: &Stack, model: &skinned::Model) -> (Anim, f32) {
+    let fade = app.fade[i];
+    if !s.is_alive() && fade >= 0.0 {
+        return (Anim::Death, fade * DEATH_SPEED);
+    }
+    if (0.0..model.duration(Anim::Hit)).contains(&app.hit[i]) {
+        return (Anim::Hit, app.hit[i]);
+    }
+    let lunge = app.lunge[i].0 * ATTACK_SPEED;
+    if (0.0..model.duration(Anim::Attack)).contains(&lunge) {
+        return (Anim::Attack, lunge);
+    }
+    let time = get_time() as f32;
+    if (app.shown[i] - stack_center(s)).length() > HEX_SIZE * 0.05 {
+        return (Anim::Walk, time);
+    }
+    (Anim::Idle, time)
 }
 
 /// Стрелы в полёте и искры от попаданий.

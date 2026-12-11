@@ -26,7 +26,7 @@ impl Pose {
         self.pos + self.scale * vec3(x * c + z * s, y, -x * s + z * c)
     }
 
-    fn color(&self, c: Color) -> Color {
+    pub fn color(&self, c: Color) -> Color {
         let f = self.flash.clamp(0.0, 1.0);
         Color::new(c.r + (1.0 - c.r) * f * 0.7, c.g + (1.0 - c.g) * f * 0.7, c.b + (1.0 - c.b) * f * 0.7, c.a * self.alpha)
     }
@@ -54,12 +54,9 @@ impl Pose {
 }
 
 const SKIN: Color = Color::new(0.93, 0.74, 0.58, 1.0);
-const STEEL: Color = Color::new(0.66, 0.70, 0.78, 1.0);
-const DARK_STEEL: Color = Color::new(0.38, 0.42, 0.52, 1.0);
 const GOLD: Color = Color::new(0.95, 0.78, 0.22, 1.0);
 const WHITE: Color = Color::new(0.96, 0.96, 0.98, 1.0);
 const LEATHER: Color = Color::new(0.45, 0.30, 0.16, 1.0);
-const WOOD: Color = Color::new(0.55, 0.38, 0.20, 1.0);
 
 /// Высота фигуры вида `name` в единицах гекса: над ней рисуются подписи.
 pub fn height(name: &str) -> f32 {
@@ -90,29 +87,6 @@ fn head(p: &Pose, geo: &mut Geo, y: f32, helmet: Option<Color>) {
 /// Рисует одну фигуру вида `name` в цвете стороны `team`.
 pub fn draw_figure(geo: &mut Geo, name: &str, p: Pose, team: Color) {
     match name {
-        "Spearman" => {
-            legs(&p, geo, LEATHER, 0.30, 0.07);
-            p.cone(geo, (0.0, 0.28, 0.0), 0.19, 0.13, 0.42, Color::new(0.72, 0.55, 0.28, 1.0));
-            p.bx(geo, (0.0, 0.52, 0.0), (0.26, 0.07, 0.32), team);
-            head(&p, geo, 0.76, Some(DARK_STEEL));
-            // круглый щит спереди слева и копьё в правой руке
-            p.bx(geo, (0.14, 0.46, -0.2), (0.05, 0.34, 0.34), team);
-            p.bx(geo, (0.14, 0.46, -0.2), (0.07, 0.12, 0.12), GOLD);
-            p.bx(geo, (0.05, 0.62, 0.24), (0.035, 1.15, 0.035), WOOD);
-            p.cone(geo, (0.05, 1.18, 0.24), 0.05, 0.0, 0.2, STEEL);
-        }
-        "Archer" => {
-            legs(&p, geo, Color::new(0.30, 0.24, 0.14, 1.0), 0.30, 0.07);
-            p.cone(geo, (0.0, 0.28, 0.0), 0.18, 0.12, 0.42, Color::new(0.28, 0.52, 0.26, 1.0));
-            p.bx(geo, (0.0, 0.52, 0.0), (0.24, 0.07, 0.30), team);
-            head(&p, geo, 0.76, None);
-            p.cone(geo, (0.0, 0.76, 0.0), 0.16, 0.0, 0.30, Color::new(0.20, 0.42, 0.20, 1.0)); // капюшон
-            // лук слева впереди, колчан за спиной
-            p.bx(geo, (0.2, 0.55, -0.22), (0.035, 0.75, 0.035), WOOD);
-            p.bx(geo, (0.2, 0.55, -0.1), (0.012, 0.7, 0.012), WHITE);
-            p.bx(geo, (-0.16, 0.55, 0.1), (0.1, 0.4, 0.12), LEATHER);
-            p.bx(geo, (-0.16, 0.78, 0.1), (0.06, 0.1, 0.07), WHITE);
-        }
         "Gryphon" => {
             let flap = (p.time * 5.0).sin() * 0.18;
             for z in [-0.09, 0.09] {
@@ -129,80 +103,63 @@ pub fn draw_figure(geo: &mut Geo, name: &str, p: Pose, team: Color) {
                 p.sheet(geo, [(0.05, up + 0.15, 0.7 * side), (-0.4, up, 0.75 * side), (-0.55, up - 0.05, 0.45 * side), (-0.1, up + 0.05, 0.4 * side)], team);
             }
         }
-        "Knight" => {
-            legs(&p, geo, DARK_STEEL, 0.32, 0.08);
-            p.cone(geo, (0.0, 0.30, 0.0), 0.21, 0.16, 0.44, STEEL);
-            p.bx(geo, (0.0, 0.56, 0.0), (0.28, 0.1, 0.42), STEEL); // плечи
-            head(&p, geo, 0.80, Some(STEEL));
-            p.bx(geo, (0.1, 0.80, 0.0), (0.06, 0.06, 0.16), Color::new(0.1, 0.1, 0.12, 1.0)); // забрало
-            p.ball(geo, (-0.02, 0.97, 0.0), (0.05, 0.12, 0.05), team); // плюмаж
-            p.bx(geo, (0.12, 0.5, -0.27), (0.06, 0.5, 0.3), team); // щит
-            p.bx(geo, (0.12, 0.5, -0.27), (0.08, 0.34, 0.07), GOLD);
-            p.bx(geo, (0.1, 0.68, 0.26), (0.04, 0.9, 0.05), Color::new(0.85, 0.87, 0.92, 1.0)); // меч
-            p.bx(geo, (0.1, 0.38, 0.26), (0.05, 0.05, 0.22), GOLD);
-        }
-        "Zealot" => {
-            p.cone(geo, (0.0, 0.0, 0.0), 0.28, 0.14, 0.62, Color::new(0.92, 0.90, 0.82, 1.0)); // ряса
-            p.bx(geo, (0.0, 0.45, 0.0), (0.04, 0.34, 0.3), team); // накидка
-            p.bx(geo, (0.0, 0.6, 0.0), (0.26, 0.07, 0.34), GOLD);
-            head(&p, geo, 0.78, None);
-            p.cone(geo, (-0.02, 0.76, 0.0), 0.15, 0.0, 0.24, Color::new(0.92, 0.90, 0.82, 1.0)); // капюшон
-            p.bx(geo, (0.12, 0.62, 0.25), (0.035, 1.2, 0.035), WOOD); // посох
-            p.ball(geo, (0.12, 1.28, 0.25), (0.09, 0.09, 0.09), Color::new(1.0, 0.85, 0.3, 1.0));
-        }
-        "Champion" => {
-            legs(&p, geo, DARK_STEEL, 0.34, 0.11);
-            p.cone(geo, (0.0, 0.32, 0.0), 0.3, 0.22, 0.55, Color::new(0.55, 0.50, 0.30, 1.0));
-            p.bx(geo, (0.0, 0.62, 0.0), (0.4, 0.14, 0.62), GOLD); // наплечники
-            p.sheet(geo, [(-0.1, 0.75, -0.25), (-0.1, 0.75, 0.25), (-0.4, 0.1, 0.3), (-0.4, 0.1, -0.3)], team); // плащ
-            head(&p, geo, 0.93, Some(Color::new(0.55, 0.50, 0.30, 1.0)));
-            for z in [-1.0f32, 1.0] {
-                p.cone(geo, (0.0, 1.0, 0.12 * z), 0.04, 0.0, 0.24, WHITE); // рога шлема
-            }
-            p.bx(geo, (0.2, 0.55, -0.4), (0.08, 0.6, 0.44), team); // большой щит
-            p.bx(geo, (0.2, 0.55, -0.4), (0.1, 0.4, 0.1), GOLD);
-            p.bx(geo, (0.15, 0.95, 0.4), (0.07, 1.5, 0.08), Color::new(0.88, 0.9, 0.96, 1.0)); // двуручный меч
-            p.bx(geo, (0.15, 0.4, 0.4), (0.08, 0.07, 0.34), GOLD);
-        }
-        "Seraph" => {
-            let hover = 0.08 + (p.time * 2.0).sin() * 0.04;
-            let p = Pose { pos: p.pos + vec3(0.0, hover * p.scale, 0.0), ..p };
-            p.cone(geo, (0.0, 0.1, 0.0), 0.34, 0.15, 0.75, WHITE); // длинное одеяние
-            p.bx(geo, (0.0, 0.62, 0.0), (0.32, 0.08, 0.5), GOLD);
-            p.bx(geo, (0.0, 0.45, 0.0), (0.04, 0.5, 0.26), team);
-            head(&p, geo, 1.02, None);
-            p.ball(geo, (-0.03, 1.07, 0.0), (0.14, 0.12, 0.14), Color::new(0.95, 0.85, 0.45, 1.0)); // волосы
-            let ring = p.at(0.0, 1.3, 0.0);
-            let mut halo = Geo::new();
-            halo.flat_ring(ring, 0.22 * p.scale, 0.05 * p.scale, 16, 0.0, p.color(Color::new(1.0, 0.9, 0.35, 1.0)));
-            halo.flush();
-            for side in [-1.0f32, 1.0] {
-                let beat = (p.time * 3.0).sin() * 0.1;
-                let tip = 1.5 + beat;
-                for (k, (len, lift)) in [(1.35, 0.95), (1.2, 0.75), (0.95, 0.55), (0.7, 0.4)].into_iter().enumerate() {
-                    let y0 = 0.9 - k as f32 * 0.13;
-                    p.sheet(
-                        geo,
-                        [(-0.05, y0, 0.12 * side), (-0.32, y0 + 0.08, 0.12 * side), (-0.5 - k as f32 * 0.05, tip - lift + 0.2, len * side), (-0.1, tip - lift + 0.28, (len + 0.1) * side)],
-                        if k % 2 == 0 { WHITE } else { Color::new(0.88, 0.92, 1.0, 1.0) },
-                    );
-                }
-            }
-            p.bx(geo, (0.25, 1.0, 0.36), (0.06, 1.3, 0.06), Color::new(1.0, 0.95, 0.6, 1.0)); // меч света
-            p.bx(geo, (0.25, 0.4, 0.36), (0.06, 0.06, 0.3), GOLD);
-        }
-        "Scout" => {
-            legs(&p, geo, Color::new(0.20, 0.22, 0.20, 1.0), 0.28, 0.06);
-            p.cone(geo, (0.0, 0.22, 0.0), 0.2, 0.09, 0.5, Color::new(0.30, 0.38, 0.30, 1.0)); // плащ
-            p.bx(geo, (-0.05, 0.5, 0.0), (0.03, 0.14, 0.18), team);
-            head(&p, geo, 0.74, None);
-            p.cone(geo, (-0.02, 0.72, 0.0), 0.14, 0.0, 0.26, Color::new(0.24, 0.32, 0.24, 1.0)); // капюшон
-            p.bx(geo, (0.12, 0.45, 0.2), (0.22, 0.03, 0.03), STEEL); // кинжал
-        }
         _ => {
             legs(&p, geo, LEATHER, 0.3, 0.07);
             p.cone(geo, (0.0, 0.28, 0.0), 0.19, 0.13, 0.45, team);
             head(&p, geo, 0.78, None);
+        }
+    }
+}
+
+/// Крылья из перьев и нимб серафима для модели с костями (в наборе моделей крыльев нет). Оси и рост — как у модели:
+/// рост 1, крылья растут из спины и раскрыты вверх-назад, маховые перья длиннее к концу крыла.
+pub fn wings_and_halo(geo: &mut Geo, p: &Pose) {
+    let mut halo = Geo::new();
+    halo.flat_ring(p.at(0.09, 1.1, 0.0), 0.2 * p.scale, 0.045 * p.scale, 20, 0.0, p.color(Color::new(1.0, 0.88, 0.35, 1.0)));
+    halo.flush();
+    let beat = (p.time * 2.2).sin() * 0.14;
+    for side in [-1.0f32, 1.0] {
+        let root = vec3(-0.14, 0.62, 0.07 * side);
+        // взмах: поворот вокруг оси «вперёд» через корень крыла
+        let (sb, cb) = (beat * side).sin_cos();
+        let to_world = |q: Vec3| {
+            let r = q - root;
+            let q = root + vec3(r.x, r.y * cb + r.z * sb, -r.y * sb + r.z * cb);
+            p.at(q.x, q.y, q.z)
+        };
+        // передняя кромка: плечо, локоть, запястье, конец
+        let edge = [root, vec3(-0.26, 0.86, 0.3 * side), vec3(-0.36, 1.02, 0.56 * side), vec3(-0.44, 1.0, 0.8 * side)];
+        let point = |u: f32| {
+            let f = u * 3.0;
+            let k = (f.floor() as usize).min(2);
+            edge[k].lerp(edge[k + 1], f - k as f32)
+        };
+        const N: usize = 14;
+        // слой 0 — маховые перья, слой 1 — кроющие поверх них (короче и ближе к спине)
+        for (layer, (reach, width, lift)) in [(1.0, 0.11, 0.0), (0.45, 0.13, 0.012)].into_iter().enumerate() {
+            for k in 0..N {
+                let u = (k as f32 + 0.5) / N as f32;
+                let base = point(u) + vec3(lift, 0.0, 0.0);
+                let tangent = (point((u + 0.02).min(1.0)) - point((u - 0.02).max(0.0))).normalize();
+                // у тела перья смотрят вниз-назад, к концу крыла разворачиваются наружу
+                let down = vec3(-0.35, -1.0, 0.1 * side).normalize();
+                let out = vec3(-0.45, -0.3, side).normalize();
+                let dir = down.lerp(out, u * u).normalize();
+                let len = reach * (0.28 + 0.32 * u);
+                let w = width * (0.8 + 0.4 * u);
+                let (b0, b1) = (base - tangent * w * 0.25, base + tangent * w * 0.25);
+                let mid = base + dir * len * 0.6;
+                let (m0, m1) = (mid - tangent * w * 0.5, mid + tangent * w * 0.5);
+                let tip = base + dir * len;
+                let (root_c, tip_c) = if layer == 0 {
+                    (Color::new(0.98, 0.98, 1.0, 1.0), Color::new(0.78 + 0.1 * (1.0 - u), 0.84, 0.98, 1.0))
+                } else {
+                    (Color::new(1.0, 0.97, 0.88, 1.0), Color::new(0.97, 0.95, 0.9, 1.0))
+                };
+                let [b0, b1, m0, m1, tip] = [b0, b1, m0, m1, tip].map(to_world);
+                geo.sheet(b0, b1, m1, m0, p.color(root_c));
+                geo.sheet(m0, m1, tip, tip, p.color(tip_c));
+            }
         }
     }
 }

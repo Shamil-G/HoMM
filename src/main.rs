@@ -11,6 +11,7 @@ mod mapview;
 mod models3d;
 mod player;
 mod scenery;
+mod skinned;
 mod view3d;
 
 use homm::battle::damage::{expected_damage, expected_shot_damage};
@@ -397,6 +398,8 @@ impl App {
             }
             Action::Shoot { target } => {
                 self.arrows.push(Arrow { owner: actor, from: self.shown[actor], to: self.shown[target], age: 0.0 });
+                // выстрел без рывка: только анимация стрелка
+                self.lunge[actor] = (0.0, Vec2::ZERO);
                 fx::ARROW_TIME
             }
             _ => 0.0,
