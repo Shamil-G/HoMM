@@ -16,6 +16,7 @@ fn kind(speed: u32) -> UnitType {
         cost: 10,
         shots: 0,
         scout: false,
+        wide: false,
     }
 }
 

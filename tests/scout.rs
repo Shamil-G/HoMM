@@ -7,7 +7,7 @@ use homm::battle::unit::{Side, Stack, UnitType, SCOUT};
 use homm::battle::{Action, ActionError, Battle};
 
 fn kind(hp: u32, speed: u32, shots: u32) -> UnitType {
-    UnitType { name: "Test", hp, attack: 5, defense: 5, dmg_min: 10, dmg_max: 10, speed, cost: 10, shots, scout: false }
+    UnitType { name: "Test", hp, attack: 5, defense: 5, dmg_min: 10, dmg_max: 10, speed, cost: 10, shots, scout: false, wide: false }
 }
 
 /// Бой разведчика атакующих (индекс 0) с одним вражеским отрядом (индекс 1) на `enemy`.

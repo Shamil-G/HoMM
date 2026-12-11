@@ -5,7 +5,7 @@ use homm::battle::unit::{Side, Stack, UnitType, Upgrade, SCOUT};
 use homm::battle::{xp_for_level, Action, ActionError, Battle, ARMY_LEVEL};
 
 fn kind(hp: u32, speed: u32, shots: u32) -> UnitType {
-    UnitType { name: "Test", hp, attack: 5, defense: 5, dmg_min: 10, dmg_max: 10, speed, cost: 10, shots, scout: false }
+    UnitType { name: "Test", hp, attack: 5, defense: 5, dmg_min: 10, dmg_max: 10, speed, cost: 10, shots, scout: false, wide: false }
 }
 
 /// Сильный отряд атакующих (индекс 0) рядом со слабым вражеским (индекс 1, 3 существа по 10 HP, цена 10); индекс 2 — свой, 3 — второй вражеский.

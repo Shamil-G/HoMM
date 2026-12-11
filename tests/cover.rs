@@ -17,6 +17,7 @@ fn kind(hp: u32, shots: u32) -> UnitType {
         cost: 10,
         shots,
         scout: false,
+        wide: false,
     }
 }
 

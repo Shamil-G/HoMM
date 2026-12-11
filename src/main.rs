@@ -5,10 +5,13 @@
 //! Скриншот для проверки: cargo run --release -- --screenshot out.png [ходов] [--hover колонка ряд]
 
 mod fx;
+mod gfx3d;
 mod layout;
 mod mapview;
+mod models3d;
 mod player;
 mod scenery;
+mod view3d;
 
 use homm::battle::damage::{expected_damage, expected_shot_damage};
 use homm::battle::hex::{Hex, HEIGHT, WIDTH};
@@ -35,7 +38,7 @@ const IDLE: f32 = 99.0;
 /// Уровень сложности по умолчанию: Average.
 const DEFAULT_LEVEL: usize = 2;
 /// Ключ сценария окна в файле рекордов.
-const SCENARIO: &str = "skirmish-v2"; // v2: все семь видов и случайные препятствия, старые рекорды не подходят
+const SCENARIO: &str = "skirmish-v3"; // v3: Champion и Seraph занимают два гекса, рекорды v2 не подходят
 
 /// Файл рекордов: в папке данных приложения (`%APPDATA%\HoMM`), иначе рядом с программой.
 fn records_path() -> std::path::PathBuf {
@@ -193,6 +196,14 @@ struct App {
     hover_override: Option<Hex>,
     /// Бой героя с карты приключений: рекорды и уровни сложности не действуют.
     encounter: bool,
+    /// Трёхмерный вид поля (V переключает на плоский).
+    view3d: bool,
+}
+
+/// Середина отряда: у крупного — между головой и хвостом.
+fn stack_center(s: &Stack) -> Vec2 {
+    let cells: Vec<Vec2> = s.cells().map(center).collect();
+    cells.iter().sum::<Vec2>() / cells.len() as f32
 }
 
 fn center(h: Hex) -> Vec2 {
@@ -239,7 +250,7 @@ impl App {
 
     fn with_plan(seed: u64, plan: Vec<Stack>, obstacles: Vec<Hex>) -> Self {
         let battle = Battle::with_obstacles(plan.clone(), &obstacles, seed);
-        let shown = battle.stacks.iter().map(|s| center(s.pos)).collect();
+        let shown = battle.stacks.iter().map(stack_center).collect();
         let n = battle.stacks.len();
         App {
             battle,
@@ -265,6 +276,7 @@ impl App {
             timer: 0.0,
             hover_override: None,
             encounter: false,
+            view3d: true,
         }
     }
 
@@ -291,6 +303,9 @@ impl App {
         if self.hover_override.is_some() {
             return self.hover_override;
         }
+        if self.view3d {
+            return view3d::hex_under_mouse();
+        }
         let m = mouse_logical();
         layout::pixel_to_hex(m.x - ORIGIN.x, m.y - ORIGIN.y, HEX_SIZE)
     }
@@ -299,6 +314,14 @@ impl App {
     fn preview(&self) -> Option<Action> {
         let actor = self.player_turn()?;
         let hovered = self.hovered()?;
+        if self.view3d {
+            // в трёхмерном виде гекс для подхода выбирается по точке земли под мышью (единицы гекса)
+            let ground = match self.hover_override {
+                Some(h) => vec2(h.xy().0, h.xy().1),
+                None => view3d::mouse_ground().unwrap_or(Vec2::ZERO),
+            };
+            return player::click_action(&self.battle, actor, hovered, |h| (vec2(h.xy().0, h.xy().1) - ground).length());
+        }
         let mouse = match self.hover_override {
             Some(h) => center(h),
             None => mouse_logical(),
@@ -405,7 +428,7 @@ impl App {
     /// Пересобирает бой по плану расстановки (засады заново проверяют укрытие).
     fn rebuild(&mut self) {
         self.battle = Battle::with_obstacles(self.plan.clone(), &self.obstacles, self.seed);
-        self.shown = self.battle.stacks.iter().map(|s| center(s.pos)).collect();
+        self.shown = self.battle.stacks.iter().map(stack_center).collect();
     }
 
     /// Клик по гексу при расстановке: выбрать свой отряд или поставить выбранный (обмен с соседом).
@@ -447,7 +470,7 @@ impl App {
         let k = 1.0 - (-12.0 * dt).exp();
         for (i, s) in self.battle.stacks.iter().enumerate() {
             let current = self.shown[i];
-            self.shown[i] = current + (center(s.pos) - current) * k;
+            self.shown[i] = current + (stack_center(s) - current) * k;
         }
         for f in &mut self.floats {
             f.age += dt;
@@ -580,7 +603,7 @@ fn draw_board(app: &App) {
                 draw_poly(c.x, c.y, 6, HEX_SIZE - 1.5, 30.0, Color::new(0.3, 0.55, 1.0, 0.22));
                 draw_poly_lines(c.x, c.y, 6, HEX_SIZE - 2.5, 30.0, 1.5, Color::new(0.5, 0.75, 1.0, 0.6));
             }
-            if app.selected.is_some_and(|i| app.plan[i].pos == h) {
+            if app.selected.is_some_and(|i| app.plan[i].occupies(h)) {
                 draw_poly_lines(c.x, c.y, 6, HEX_SIZE - 1.0, 30.0, 4.0, YELLOW);
             }
             if reach.contains(&h) {
@@ -1175,7 +1198,7 @@ fn draw_hud(app: &App, diff: &Difficulty, records: &Records) {
     // карточка отряда на поле: правая кнопка мыши (как в HoMM), пока она зажата
     let board_tip = if is_mouse_button_down(MouseButton::Right) {
         app.hovered().and_then(|h| {
-            app.battle.stacks.iter().enumerate().find(|(i, s)| s.is_alive() && s.pos == h && app.seen(*i)).map(|(i, _)| i)
+            app.battle.stacks.iter().enumerate().find(|(i, s)| s.is_alive() && s.occupies(h) && app.seen(*i)).map(|(i, _)| i)
         })
     } else {
         None
@@ -1282,11 +1305,11 @@ fn draw_hud(app: &App, diff: &Difficulty, records: &Records) {
         text_centered("The battle waits for your choice", x + w / 2.0, y + h - 14.0, 17, GRAY);
     }
     let hints = if app.placing {
-        "Click a unit, then a blue hex (swap with a unit there)   Enter / Space: start   L: level   R: new battle   F: fullscreen   Esc: quit"
+        "Click a unit, then a blue hex (swap with a unit there)   Enter / Space: start   L: level   R: new battle   V: 2D/3D   F: fullscreen   Esc: quit"
     } else if app.human {
-        "Click: move / attack   Right click: unit info   Space: pass   L: level   H: watch AI   R: new battle   F: fullscreen   Esc: quit"
+        "Click: move / attack   Right click: unit info   Space: pass   L: level   H: watch AI   R: new battle   V: 2D/3D   F: fullscreen   Esc: quit"
     } else {
-        "Space: play/pause   Right/N: step   Up/Down: speed   H: play yourself   R: new battle   F: fullscreen   Esc: quit"
+        "Space: play/pause   Right/N: step   Up/Down: speed   H: play yourself   R: new battle   V: 2D/3D   F: fullscreen   Esc: quit"
     };
     let hints = if app.encounter { hints.replace("L: level   ", "").replace("R: new battle   ", "") } else { hints.to_owned() };
     text_at(&hints, 20.0, L_H - 14.0, 20.0, Color::new(0.5, 0.55, 0.62, 1.0));
@@ -1450,6 +1473,9 @@ async fn main() {
             fullscreen = !fullscreen;
             set_fullscreen(fullscreen);
         }
+        if is_key_pressed(KeyCode::V) {
+            app.view3d = !app.view3d;
+        }
         if is_key_pressed(KeyCode::L) && !app.moved && !app.encounter {
             diff.next_level();
         }
@@ -1476,15 +1502,22 @@ async fn main() {
         app.update(dt);
 
         SCALE_BITS.store(fit_scale().to_bits(), Ordering::Relaxed);
+        clear_background(Color::new(0.05, 0.06, 0.08, 1.0)); // очищает и буфер глубины для 3D
         set_default_camera();
         draw_background();
-        set_camera(&world_camera());
-        draw_frame();
-        draw_board(&app);
-        draw_stacks(&app);
-        draw_effects(&app);
-        draw_preview(&app);
-        draw_floats(&app);
+        if app.view3d {
+            view3d::draw_scene(&app);
+            set_camera(&world_camera());
+            view3d::draw_overlay(&app);
+        } else {
+            set_camera(&world_camera());
+            draw_frame();
+            draw_board(&app);
+            draw_stacks(&app);
+            draw_effects(&app);
+            draw_preview(&app);
+            draw_floats(&app);
+        }
         draw_hud(&app, &diff, &records);
         if fight_for.is_some() && app.battle.outcome() != Outcome::Ongoing {
             text_centered("Enter: return to the map", L_W / 2.0, L_H - 12.0, 24, YELLOW);

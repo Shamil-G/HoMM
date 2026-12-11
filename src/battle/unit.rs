@@ -24,6 +24,8 @@ pub struct UnitType {
     pub shots: u32,
     /// Разведчик: незаметен для врага (см. `Battle::update_concealment`), наводит стрелков.
     pub scout: bool,
+    /// Крупное существо: занимает два соседних гекса по горизонтали, голову (`Stack::pos`) и хвост (`Stack::tail`).
+    pub wide: bool,
 }
 
 pub const SPEARMAN: UnitType = UnitType {
@@ -37,6 +39,7 @@ pub const SPEARMAN: UnitType = UnitType {
     cost: 60,
     shots: 0,
     scout: false,
+    wide: false,
 };
 
 pub const ARCHER: UnitType = UnitType {
@@ -50,6 +53,7 @@ pub const ARCHER: UnitType = UnitType {
     cost: 100,
     shots: 12,
     scout: false,
+    wide: false,
 };
 
 pub const KNIGHT: UnitType = UnitType {
@@ -63,6 +67,7 @@ pub const KNIGHT: UnitType = UnitType {
     cost: 300,
     shots: 0,
     scout: false,
+    wide: false,
 };
 
 pub const GRYPHON: UnitType = UnitType {
@@ -76,6 +81,7 @@ pub const GRYPHON: UnitType = UnitType {
     cost: 200,
     shots: 0,
     scout: false,
+    wide: false,
 };
 
 pub const ZEALOT: UnitType = UnitType {
@@ -89,6 +95,7 @@ pub const ZEALOT: UnitType = UnitType {
     cost: 450,
     shots: 12,
     scout: false,
+    wide: false,
 };
 
 pub const CHAMPION: UnitType = UnitType {
@@ -102,6 +109,7 @@ pub const CHAMPION: UnitType = UnitType {
     cost: 750,
     shots: 0,
     scout: false,
+    wide: true,
 };
 
 pub const SERAPH: UnitType = UnitType {
@@ -115,6 +123,7 @@ pub const SERAPH: UnitType = UnitType {
     cost: 1500,
     shots: 0,
     scout: false,
+    wide: true,
 };
 
 /// Разведчик: слабый, очень быстрый, почти невидимый. В список уровней не входит.
@@ -129,6 +138,7 @@ pub const SCOUT: UnitType = UnitType {
     cost: 50,
     shots: 0,
     scout: true,
+    wide: false,
 };
 
 /// Все виды существ по уровням: с 1-го по 7-й.
@@ -160,6 +170,9 @@ pub struct Stack {
     pub stun_hits: u32,
     /// Отряд в засаде: враг его не видит, пока он не начал действовать.
     pub hidden: bool,
+    /// Сторона хвоста крупного отряда: направление от головы к хвосту, 3 (хвост слева, отряд смотрит вправо)
+    /// или 0 (хвост справа, смотрит влево). У обычных отрядов не используется.
+    pub tail_dir: usize,
     /// Отряд уже деморализован потерями (срабатывает один раз).
     pub demoralized: bool,
     /// Разведчик сейчас не виден врагу (считается в `Battle::update_concealment`).
@@ -203,6 +216,7 @@ impl Stack {
             ready_at: 0,
             shots_left: kind.shots,
             facing: if side == Side::Attacker { 0 } else { 3 },
+            tail_dir: if side == Side::Attacker { 3 } else { 0 },
             surprise_hits: 0,
             stun_hits: 0,
             hidden: false,
@@ -222,6 +236,40 @@ impl Stack {
             exposed_round: None,
             marked: false,
         }
+    }
+
+    /// Второй гекс крупного отряда: он всегда сбоку от головы `pos`.
+    pub fn tail(&self) -> Option<Hex> {
+        self.kind.wide.then(|| self.pos.neighbors()[self.tail_dir])
+    }
+
+    /// Гексы отряда: голова, затем хвост (если он есть).
+    pub fn cells(&self) -> impl Iterator<Item = Hex> {
+        std::iter::once(self.pos).chain(self.tail())
+    }
+
+    pub fn occupies(&self, hex: Hex) -> bool {
+        self.cells().any(|c| c == hex)
+    }
+
+    /// Расстояние от гекса до ближайшего гекса отряда.
+    pub fn distance_to(&self, hex: Hex) -> i32 {
+        self.cells().map(|c| c.distance(hex)).min().expect("у отряда есть голова")
+    }
+
+    /// Расстояние между ближайшими гексами двух отрядов (1 — стоят рядом).
+    pub fn distance_to_stack(&self, other: &Stack) -> i32 {
+        other.cells().map(|c| self.distance_to(c)).min().expect("у отряда есть голова")
+    }
+
+    /// Гекс отряда, ближайший к `hex` (при равенстве — голова): с него считается, с какой стороны ударили.
+    pub fn nearest_cell(&self, hex: Hex) -> Hex {
+        self.cells().min_by_key(|c| c.distance(hex)).expect("у отряда есть голова")
+    }
+
+    /// Повернуть отряд к направлению `dir`. Крупный смотрит только вдоль своего тела: от хвоста к голове.
+    pub fn face(&mut self, dir: usize) {
+        self.facing = if self.kind.wide { (self.tail_dir + 3) % 6 } else { dir };
     }
 
     /// Отряд с предбоевым ходом (разведчик): см. `pre_battle_move`.
@@ -341,6 +389,27 @@ mod tests {
 
     fn stack(count: u32) -> Stack {
         Stack::new(SPEARMAN, count, Side::Attacker, Hex::new(0, 0))
+    }
+
+    #[test]
+    fn only_the_two_strongest_units_are_wide() {
+        let wide: Vec<&str> = ALL_UNITS.iter().filter(|u| u.wide).map(|u| u.name).collect();
+        assert_eq!(wide, ["Champion", "Seraph"]);
+    }
+
+    #[test]
+    fn wide_stack_has_a_tail_beside_the_head_and_faces_along_its_body() {
+        let mut s = Stack::new(SERAPH, 1, Side::Attacker, Hex::new(5, 4));
+        assert_eq!(s.tail(), Some(Hex::new(4, 4)));
+        assert_eq!(s.cells().collect::<Vec<_>>(), [Hex::new(5, 4), Hex::new(4, 4)]);
+        assert!(s.occupies(Hex::new(4, 4)) && !s.occupies(Hex::new(6, 4)));
+        assert_eq!((s.distance_to(Hex::new(2, 4)), s.nearest_cell(Hex::new(1, 4))), (2, Hex::new(4, 4)));
+        s.face(2);
+        assert_eq!(s.facing, 0, "смотрит от хвоста к голове");
+        let d = Stack::new(SERAPH, 1, Side::Defender, Hex::new(9, 4));
+        assert_eq!(d.tail(), Some(Hex::new(10, 4)));
+        let small = Stack::new(SPEARMAN, 1, Side::Attacker, Hex::new(5, 4));
+        assert_eq!((small.tail(), small.cells().count()), (None, 1));
     }
 
     #[test]

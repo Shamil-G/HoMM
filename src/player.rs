@@ -23,10 +23,9 @@ pub fn click_action(
         if battle.can_shoot(actor) {
             return Some(Action::Shoot { target });
         }
-        let from = reachable
-            .iter()
-            .copied()
-            .filter(|h| h.distance(enemy.pos) == 1)
+        let from = battle
+            .positions_to_strike(actor, target, &reachable, false)
+            .into_iter()
             .min_by(|a, b| closeness(*a).total_cmp(&closeness(*b)))?;
         return Some(Action::Attack { from, target });
     }

@@ -96,12 +96,14 @@ fn candidates(battle: &Battle) -> Vec<Action> {
     if battle.can_shoot(actor) {
         list.extend(targets.iter().map(|&target| Action::Shoot { target }));
     }
-    for from in battle.reachable_as_seen(actor) {
+    let reachable = battle.reachable_as_seen(actor);
+    let strikes: Vec<Vec<Hex>> = targets.iter().map(|&t| battle.positions_to_strike(actor, t, &reachable, false)).collect();
+    for &from in &reachable {
         if from != me.pos {
             list.push(Action::Move { to: from });
         }
-        for &target in &targets {
-            if from.distance(battle.stacks[target].pos) == 1 {
+        for (&target, positions) in targets.iter().zip(&strikes) {
+            if positions.contains(&from) {
                 list.push(Action::Attack { from, target });
             }
         }

@@ -173,7 +173,7 @@ impl Battle {
     }
 
     pub fn is_occupied(&self, hex: Hex) -> bool {
-        self.stacks.iter().any(|s| s.is_alive() && s.pos == hex)
+        self.stacks.iter().any(|s| s.is_alive() && s.occupies(hex))
     }
 
     pub fn is_obstacle(&self, hex: Hex) -> bool {
@@ -188,12 +188,12 @@ impl Battle {
             && !self
                 .stacks
                 .iter()
-                .any(|e| e.is_alive() && !e.invisible() && e.side != s.side && e.pos.distance(s.pos) == 1)
+                .any(|e| e.is_alive() && !e.invisible() && e.side != s.side && e.distance_to_stack(s) == 1)
     }
 
     /// Живой отряд, стоящий на гексе.
     pub fn stack_at(&self, hex: Hex) -> Option<usize> {
-        self.stacks.iter().position(|s| s.is_alive() && s.pos == hex)
+        self.stacks.iter().position(|s| s.is_alive() && s.occupies(hex))
     }
 
     /// Гексы, куда может дойти отряд за ход, включая текущий.
@@ -224,82 +224,155 @@ impl Battle {
     }
 
     fn reachable_with(&self, idx: usize, know_hidden: bool) -> Vec<Hex> {
+        let states = self.move_states(idx, know_hidden);
+        if !self.stacks[idx].kind.wide {
+            return states.into_iter().map(|(h, _)| h).collect();
+        }
+        // крупный отряд может прийти в один гекс с разных сторон: гекс называем один раз
+        let mut seen = [false; CELLS];
+        states
+            .into_iter()
+            .filter(|(h, _)| !std::mem::replace(&mut seen[h.index()], true))
+            .map(|(h, _)| h)
+            .collect()
+    }
+
+    /// Состояние отряда после шага в направлении `k`: у крупного хвост остаётся позади хода (шаг вправо
+    /// ставит хвост слева), у обычного сторона хвоста не меняется.
+    fn dir_after_step(wide: bool, k: usize, dir: usize) -> usize {
+        match (wide, k) {
+            (false, _) => dir,
+            (true, 0 | 1 | 5) => 3,
+            (true, _) => 0,
+        }
+    }
+
+    /// Свободны ли гексы, которые займёт отряд, если его голова встанет на `head` с хвостом в стороне `dir`.
+    fn fits(&self, blocked: &[bool; CELLS], wide: bool, head: Hex, dir: usize) -> bool {
+        let free = |h: Hex| h.in_bounds() && !blocked[h.index()];
+        free(head) && (!wide || free(head.neighbors()[dir]))
+    }
+
+    /// Гексы, занятые другими отрядами и препятствиями, для отряда `idx` (его собственные гексы свободны).
+    fn blocked_for(&self, idx: usize, know_hidden: bool) -> [bool; CELLS] {
         let me = self.stacks[idx].side;
-        let start = self.stacks[idx].pos;
-        let speed = self.stacks[idx].kind.speed as i32;
         let mut blocked = self.obstacles;
-        for s in self.stacks.iter().filter(|s| s.is_alive()) {
+        for (_, s) in self.stacks.iter().enumerate().filter(|&(i, s)| i != idx && s.is_alive()) {
             if know_hidden || !s.invisible() || s.side == me {
-                blocked[s.pos.index()] = true;
+                for c in s.cells().filter(|c| c.in_bounds()) {
+                    blocked[c.index()] = true;
+                }
             }
         }
-        // Обход в ширину: найденные гексы одновременно служат очередью.
-        let mut dist = [-1i32; CELLS];
-        dist[start.index()] = 0;
+        blocked
+    }
+
+    /// Все состояния (голова, сторона хвоста), куда отряд дойдёт за ход, в порядке обхода в ширину; первым стоит
+    /// текущее. У обычного отряда это просто его гексы.
+    fn move_states(&self, idx: usize, know_hidden: bool) -> Vec<(Hex, usize)> {
+        let s = &self.stacks[idx];
+        let (wide, speed) = (s.kind.wide, s.kind.speed as i32);
+        let blocked = self.blocked_for(idx, know_hidden);
+        let slot = |h: Hex, dir: usize| h.index() * 2 + usize::from(dir == 0);
+        // Обход в ширину: найденные состояния одновременно служат очередью.
+        let mut dist = [-1i32; CELLS * 2];
+        let start = (s.pos, s.tail_dir);
+        dist[slot(start.0, start.1)] = 0;
         let mut found = vec![start];
         let mut head = 0;
         while head < found.len() {
-            let hex = found[head];
+            let (hex, dir) = found[head];
             head += 1;
-            let d = dist[hex.index()];
+            let d = dist[slot(hex, dir)];
             if d == speed {
                 continue;
             }
-            for n in hex.neighbors() {
-                if n.in_bounds() && dist[n.index()] < 0 && !blocked[n.index()] {
-                    dist[n.index()] = d + 1;
-                    found.push(n);
+            for (k, n) in hex.neighbors().into_iter().enumerate() {
+                let nd = Self::dir_after_step(wide, k, dir);
+                if n.in_bounds() && dist[slot(n, nd)] < 0 && self.fits(&blocked, wide, n, nd) {
+                    dist[slot(n, nd)] = d + 1;
+                    found.push((n, nd));
                 }
             }
         }
         found
     }
 
-    /// Кратчайший путь отряда `idx` до `to` (гексы после стартового, включая `to`), в обход препятствий
-    /// и отрядов. Пусто, если `to` недостижим или совпадает со стартом.
-    fn path_to(&self, idx: usize, to: Hex) -> Vec<Hex> {
-        let start = self.stacks[idx].pos;
-        let mut blocked = self.obstacles;
-        for s in self.stacks.iter().filter(|s| s.is_alive()) {
-            blocked[s.pos.index()] = true;
-        }
-        let mut parent: [Option<Hex>; CELLS] = [None; CELLS];
-        let mut seen = [false; CELLS];
-        seen[start.index()] = true;
+    /// Кратчайший путь отряда `idx` до первого найденного состояния с головой на `to`, для которого верно
+    /// `accept` (состояния после стартового, включая последнее), в обход препятствий и отрядов.
+    /// Пусто, если отряд уже там; `None` — такого состояния не достичь за ход.
+    fn route(&self, idx: usize, to: Hex, know_hidden: bool, accept: impl Fn(Hex, usize) -> bool) -> Option<Vec<(Hex, usize)>> {
+        let s = &self.stacks[idx];
+        let (wide, speed) = (s.kind.wide, s.kind.speed as i32);
+        let blocked = self.blocked_for(idx, know_hidden);
+        let slot = |h: Hex, dir: usize| h.index() * 2 + usize::from(dir == 0);
+        let start = (s.pos, s.tail_dir);
+        let mut parent: [Option<(Hex, usize)>; CELLS * 2] = [None; CELLS * 2];
+        let mut dist = [-1i32; CELLS * 2];
+        dist[slot(start.0, start.1)] = 0;
         let mut queue = std::collections::VecDeque::from([start]);
-        while let Some(h) = queue.pop_front() {
-            if h == to {
-                break;
+        while let Some((hex, dir)) = queue.pop_front() {
+            if hex == to && accept(hex, dir) {
+                let mut path = Vec::new();
+                let mut at = (hex, dir);
+                while at != start {
+                    path.push(at);
+                    at = parent[slot(at.0, at.1)].expect("у найденного состояния есть предок");
+                }
+                path.reverse();
+                return Some(path);
             }
-            for n in h.neighbors() {
-                if n.in_bounds() && !seen[n.index()] && !blocked[n.index()] {
-                    seen[n.index()] = true;
-                    parent[n.index()] = Some(h);
-                    queue.push_back(n);
+            let d = dist[slot(hex, dir)];
+            if d == speed {
+                continue;
+            }
+            for (k, n) in hex.neighbors().into_iter().enumerate() {
+                let nd = Self::dir_after_step(wide, k, dir);
+                if n.in_bounds() && dist[slot(n, nd)] < 0 && self.fits(&blocked, wide, n, nd) {
+                    dist[slot(n, nd)] = d + 1;
+                    parent[slot(n, nd)] = Some((hex, dir));
+                    queue.push_back((n, nd));
                 }
             }
         }
-        let mut path = Vec::new();
-        let mut at = to;
-        while at != start {
-            let Some(prev) = parent[at.index()] else {
-                return Vec::new();
-            };
-            path.push(at);
-            at = prev;
+        None
+    }
+
+    /// Касается ли отряд `idx`, стоя головой на `head` с хвостом в стороне `dir`, вражеского отряда `target`.
+    fn touches(&self, idx: usize, head: Hex, dir: usize, target: usize) -> bool {
+        let t = &self.stacks[target];
+        let wide = self.stacks[idx].kind.wide;
+        t.distance_to(head) == 1 || (wide && t.distance_to(head.neighbors()[dir]) == 1)
+    }
+
+    /// Головы из `reachable`, с которых отряд `idx` бьёт `target`. Для обычного отряда достаточно соседства
+    /// гекса с целью; крупному нужна сторона хвоста, при которой он помещается (`know_hidden` как в `reachable_with`).
+    pub fn positions_to_strike(&self, idx: usize, target: usize, reachable: &[Hex], know_hidden: bool) -> Vec<Hex> {
+        if !self.stacks[idx].kind.wide {
+            return reachable.iter().copied().filter(|h| self.stacks[target].distance_to(*h) == 1).collect();
         }
-        path.reverse();
-        path
+        let mut seen = [false; CELLS];
+        self.move_states(idx, know_hidden)
+            .into_iter()
+            .filter(|&(h, d)| self.touches(idx, h, d, target))
+            .filter(|(h, _)| !std::mem::replace(&mut seen[h.index()], true))
+            .map(|(h, _)| h)
+            .collect()
     }
 
     /// Засада раскрывается, когда рядом с ней появляется или проходит вражеский отряд: каждый спрятанный
     /// отряд другой стороны, стоящий вплотную к любому гексу пути, становится виден.
-    fn reveal_adjacent(&mut self, mover: usize, path: &[Hex]) {
+    fn reveal_route(&mut self, mover: usize, route: &[(Hex, usize)]) {
+        let wide = self.stacks[mover].kind.wide;
+        let cells: Vec<Hex> = route
+            .iter()
+            .flat_map(|&(h, d)| std::iter::once(h).chain(wide.then(|| h.neighbors()[d])))
+            .collect();
         let side = self.stacks[mover].side;
         let found: Vec<usize> = (0..self.stacks.len())
             .filter(|&i| {
                 let s = &self.stacks[i];
-                s.is_alive() && s.hidden && s.side != side && path.iter().any(|h| h.distance(s.pos) == 1)
+                s.is_alive() && s.hidden && s.side != side && cells.iter().any(|h| h.distance(s.pos) == 1)
             })
             .collect();
         for i in found {
@@ -340,22 +413,23 @@ impl Battle {
         match action {
             Action::Pass => {}
             Action::Move { to } => {
-                if self.bump_into_hidden(actor, to)? {
+                if let Some(hidden) = self.hidden_in_the_way(actor, to, |_, _| true)? {
                     // уткнулись в засаду: она раскрыта, отряд остался на месте
+                    self.expose(hidden);
                 } else {
-                    if !self.reachable(actor).contains(&to) {
-                        return Err(ActionError::Unreachable);
-                    }
+                    let route = self.route(actor, to, true, |_, _| true).ok_or(ActionError::Unreachable)?;
                     let from = self.stacks[actor].pos;
-                    let path = self.path_to(actor, to);
+                    if let Some(&(_, dir)) = route.last() {
+                        self.stacks[actor].tail_dir = dir;
+                    }
                     if from != to {
-                        self.stacks[actor].facing = from.direction_to(to);
+                        self.stacks[actor].face(from.direction_to(to));
                     }
                     self.stacks[actor].pos = to;
                     if self.stacks[actor].hidden && !self.has_cover(to) {
                         self.reveal(actor);
                     }
-                    self.reveal_adjacent(actor, &path);
+                    self.reveal_route(actor, &route);
                     moved = true;
                 }
             }
@@ -384,22 +458,27 @@ impl Battle {
         Ok(())
     }
 
-    /// Заступ на гекс спрятанного врага: засада раскрывается, ходящий остаётся на месте.
-    /// `Ok(false)` — там нет спрятанного врага, ход обычный.
-    fn bump_into_hidden(&mut self, actor: usize, to: Hex) -> Result<bool, ActionError> {
+    /// Спрятанный враг, на которого наткнётся отряд, идя вслепую к `to`: смотрим на путь, который он выбрал бы
+    /// (`accept` — условие на конечное состояние, как в `route`); если его гексы занимает невидимый враг, это он.
+    /// `Ok(None)` — там нет спрятанного врага, ход обычный.
+    fn hidden_in_the_way(&self, actor: usize, to: Hex, accept: impl Fn(Hex, usize) -> bool) -> Result<Option<usize>, ActionError> {
         let side = self.stacks[actor].side;
-        let Some(h) = self
-            .stacks
-            .iter()
-            .position(|s| s.is_alive() && s.invisible() && s.side != side && s.pos == to)
-        else {
-            return Ok(false);
+        let hidden_at = |cells: &[Hex]| {
+            self.stacks
+                .iter()
+                .position(|s| s.is_alive() && s.invisible() && s.side != side && cells.iter().any(|&c| s.occupies(c)))
         };
-        if !self.reachable_as_seen(actor).contains(&to) {
-            return Err(ActionError::Unreachable);
+        let Some(route) = self.route(actor, to, false, accept) else {
+            // вслепую не дойти: если на гексе сидит спрятанный враг, ход недопустим
+            return if hidden_at(&[to]).is_some() { Err(ActionError::Unreachable) } else { Ok(None) };
+        };
+        let me = &self.stacks[actor];
+        let end = route.last().copied().unwrap_or((me.pos, me.tail_dir));
+        let mut cells = vec![end.0];
+        if me.kind.wide {
+            cells.push(end.0.neighbors()[end.1]);
         }
-        self.expose(h);
-        Ok(true)
+        Ok(hidden_at(&cells))
     }
 
     /// Раскрывает невидимый отряд: засада становится видна навсегда, разведчик — до конца его следующего хода.
@@ -424,7 +503,7 @@ impl Battle {
     fn strike(&mut self, attacker: usize, target: usize, from: Hex, dmg: u32) -> u32 {
         let ambush = self.stacks[attacker].hidden;
         let t = &self.stacks[target];
-        let mut hit = surprise::classify(t.facing, t.pos.direction_to(from));
+        let mut hit = surprise::classify(t.facing, t.nearest_cell(from).direction_to(from));
         let from_ambush = ambush || t.stun_hits > 0;
         if from_ambush {
             hit = hit.max(Hit::Flank);
@@ -469,7 +548,7 @@ impl Battle {
             .stacks
             .iter()
             .enumerate()
-            .filter(|(i, s)| *i != shooter && *i != target && s.is_alive() && !s.invisible() && line.contains(&s.pos))
+            .filter(|(i, s)| *i != shooter && *i != target && s.is_alive() && !s.invisible() && s.cells().any(|c| line.contains(&c)))
             .map(|(_, s)| s.count())
             .sum();
         let ratio = (f64::from(cover) / f64::from(self.stacks[target].count().max(1))).min(1.0);
@@ -488,13 +567,13 @@ impl Battle {
     /// Лучший наводчик выстрела: отряд разведчиков и его множитель в тысячных. Дальность 4 клетки плюс улучшения.
     fn spotter(&self, shooter: usize, target: usize) -> Option<(usize, u32)> {
         let side = self.stacks[shooter].side;
-        let tpos = self.stacks[target].pos;
+        let t = &self.stacks[target];
         self.stacks
             .iter()
             .enumerate()
             .filter(|(i, s)| *i != shooter && s.is_alive() && s.side == side && s.kind.scout)
             .filter_map(|(i, s)| {
-                let d = s.pos.distance(tpos);
+                let d = t.distance_to(s.pos);
                 let reach = 4 + s.spot_range as i32;
                 (d >= 1 && d <= reach).then(|| (i, SPOT_BONUS[(d as usize - 1).min(SPOT_BONUS.len() - 1)]))
             })
@@ -561,7 +640,7 @@ impl Battle {
                 .stacks
                 .iter()
                 .filter(|e| e.is_alive() && e.side != s.side)
-                .map(|e| e.pos.distance(s.pos))
+                .map(|e| e.distance_to(s.pos))
                 .min();
             let seen = s.exposed_round.is_some()
                 || match nearest {
@@ -575,7 +654,7 @@ impl Battle {
             if was_hidden && seen {
                 // разведчика только что обнаружили: заметившие его отряды попадают под двойной огонь
                 for e in self.stacks.iter_mut().filter(|e| e.is_alive() && e.side != scout_side) {
-                    let d = e.pos.distance(pos);
+                    let d = e.distance_to(pos);
                     if d <= 1 || (d == 2 && moved && at_two) {
                         e.marked = true;
                     }
@@ -606,7 +685,8 @@ impl Battle {
             self.grant_xp(scout, xp as u32);
         }
         self.stacks[actor].shots_left -= 1;
-        self.stacks[actor].facing = from.direction_to(self.stacks[target].pos);
+        let dir = from.direction_to(self.stacks[target].pos);
+        self.stacks[actor].face(dir);
         self.reveal(actor);
         Ok(())
     }
@@ -615,20 +695,24 @@ impl Battle {
         if !self.is_enemy_target(actor, target) {
             return Err(ActionError::InvalidTarget);
         }
-        if from.distance(self.stacks[target].pos) != 1 {
+        let touching = |this: &Self, h: Hex, d: usize| this.touches(actor, h, d, target);
+        // Хоть с какой стороны хвоста (у обычного отряда её нет) отряд должен достать цель с гекса `from`.
+        if !(touching(self, from, 0) || touching(self, from, 3)) {
             return Err(ActionError::NotAdjacent);
         }
-        if self.bump_into_hidden(actor, from)? {
+        if let Some(hidden) = self.hidden_in_the_way(actor, from, |h, d| touching(self, h, d))? {
+            self.expose(hidden);
             return Ok(());
         }
-        if !self.reachable(actor).contains(&from) {
-            return Err(ActionError::Unreachable);
+        let route = self.route(actor, from, true, |h, d| touching(self, h, d)).ok_or(ActionError::Unreachable)?;
+        if let Some(&(_, dir)) = route.last() {
+            self.stacks[actor].tail_dir = dir;
         }
-        let path = self.path_to(actor, from);
         self.stacks[actor].pos = from;
-        self.reveal_adjacent(actor, &path);
-        let target_pos = self.stacks[target].pos;
-        self.stacks[actor].facing = from.direction_to(target_pos);
+        self.reveal_route(actor, &route);
+        let target_cell = self.stacks[target].nearest_cell(from);
+        let dir = from.direction_to(target_cell);
+        self.stacks[actor].face(dir);
 
         let dmg = damage::roll_damage(&self.stacks[actor], &self.stacks[target], &mut self.rng);
         self.strike(actor, target, from, dmg);
@@ -636,10 +720,12 @@ impl Battle {
 
         if self.stacks[target].is_alive() && !self.stacks[target].retaliated {
             self.stacks[target].retaliated = true;
-            self.stacks[target].facing = target_pos.direction_to(from);
+            let back_origin = self.stacks[target].nearest_cell(from);
+            let back_dir = back_origin.direction_to(from);
+            self.stacks[target].face(back_dir);
             let back =
                 damage::roll_damage(&self.stacks[target], &self.stacks[actor], &mut self.rng);
-            self.strike(target, actor, target_pos, back);
+            self.strike(target, actor, back_origin, back);
         }
         Ok(())
     }
